@@ -120,7 +120,7 @@ The report JSON is embedded in the HTML, so `DiscoveryReport.from_html("discover
 ## Install
 
 ```bash
-# Core loop only, no algorithm implementations
+# Base installation (includes PyTorch and Box2D)
 pip install tensor-optix
 
 # PyTorch algorithms
@@ -893,4 +893,4 @@ Full guide: [Learning-to-Learn Engine](https://sup3rus3r.github.io/tensor-optix/
 - gymnasium >= 1.0
 - numpy >= 1.24
 
-The core loop, `PolicyManager`, and all ensemble and evolution logic have no framework dependency. Framework installs are opt-in via extras.
+The core loop, `PolicyManager`, and all ensemble and evolution logic have no framework dependency. PyTorch is included in the base installation. TensorFlow and JAX/Flax are available through optional dependency extras.
