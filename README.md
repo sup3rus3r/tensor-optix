@@ -9,6 +9,8 @@ It has two parallel cores:
 - **RL core**. An episode-driven loop (`LoopController`/`RLOptimizer`) built around `BaseAgent`'s `act()`/`learn()` contract. Statistical convergence control, SPSA-based online hyperparameter tuning, and an optional neuroevolution subsystem for dynamic topology.
 - **ML core** (`tensor_optix.ml_core`). An epoch/batch-driven loop (`Trainer`, wrapped by `BaseMLModel.fit()`) built around a sklearn-style `fit()`/`predict()`/`evaluate()` contract. Real classification metrics (accuracy, precision/recall/F1, confusion matrix) and regression metrics (MAE, RMSE, R²), validation-based early stopping, and checkpointing on the best metric.
 
+On top of both sits **discovery** (`tensor_optix.discovery`): point it at a dataset or a Gymnasium environment and it profiles the data, compares model families or RL algorithms under a fixed budget, and recommends one with statistical evidence. See [Discovery](#discovery) below.
+
 Both cores reuse the same lower-level, algorithm-agnostic machinery: `CheckpointRegistry`, the `ConvergenceMonitor` convergence detector, `SPSAOptimizer`. Each core has its own contract on top because an RL episode and a training epoch aren't the same shape. See [Concepts](https://sup3rus3r.github.io/tensor-optix/getting-started/concepts/).
 
 ## RL core
@@ -69,6 +71,50 @@ Metrics are auto-detected from the target dtype. Integer/class-index targets get
 
 There is also an older, RL-loop-based way to train an arbitrary `nn.Module`: `Optimizer(model, dataset)`, which runs the model through the RL loop as a fake episode. See [ML support](#ml-support) below. It predates `ml_core`, is kept for backward compatibility, and has no real classification/regression metrics and no validation-based early stopping. Use `ml_core` for new code.
 
+## Discovery
+
+`tensor_optix.discovery` answers the questions before training: what is in this data, how must it be validated, and which model family (or RL algorithm) fits it? It runs statistical tests and short, paired experiments under an explicit budget, and writes a self-contained HTML report with the recommendation, the evidence, and its uncertainty.
+
+```python
+from tensor_optix.discovery import discover
+
+report = discover(df, target="churned")   # a DataFrame, dict of columns, or (X, y) arrays
+report.to_html("discovery.html")          # static report, works offline
+print(report.summary())                   # the same content as text
+```
+
+For a dataset it:
+
+- profiles the target and every column (inferred types, missingness, duplicates, outliers);
+- detects the structure that decides the split (grouped rows, temporal order, a row order that carries the target) and keeps a confirmation holdout cut with that structure;
+- looks for leakage (a single column that predicts the target almost perfectly, identifiers, predictive missingness) and train/test shift;
+- runs cheap landmark models to show whether the problem has signal, non-linearity or interactions;
+- compares candidate families (linear, naive Bayes, k-NN, MLP, boosted trees) on identical folds, adding CV repeats while the leaders cannot be separated;
+- recommends the simplest family that is not worse than the best, scores it once on the holdout, and suggests feature families and scalers that measurably help.
+
+For a Gymnasium environment, the same entry point probes the environment with a random policy (spaces, reward sparsity and scale, observation scale, determinism, partial observability). It then trains every applicable algorithm (PPO / DQN for discrete actions, SAC / TD3 / PPO for continuous ones) for the same steps on the same seeds, and recommends one:
+
+```python
+import gymnasium as gym
+from tensor_optix.discovery import discover, Budget
+
+report = discover(gym.make("CartPole-v1"))
+report = discover("Pendulum-v1", kind="rl", budget=Budget(env_steps=300_000))
+```
+
+Discovery **advises; it never changes anything on its own**. Every finding has a stable id and a severity (`info`, `advisory`, `warning`, `critical`). You accept or reject each one, and `build()` applies only the accepted findings:
+
+```python
+report.accept("structure.grouped:col=customer_id")
+report.reject("leakage.single_feature:col=refund_flag", note="known at prediction time")
+
+solution = report.build()                 # refuses while a critical finding is still pending
+solution.fit(df, target="churned")
+solution.predict(new_rows)
+```
+
+The report JSON is embedded in the HTML, so `DiscoveryReport.from_html("discovery.html")` reloads it exactly. Pass `store=ExperimentStore(...)` to record the run in the [experiment ledger](#experiment-ledger). Full guide: [Understand your data and choose a model family](https://sup3rus3r.github.io/tensor-optix/guides/discovery/).
+
 ---
 
 ## Install
@@ -88,6 +134,10 @@ pip install tensor-optix[jax]
 
 # Neuroevo (requires torch)
 pip install tensor-optix[neuroevo]
+
+# Discovery: DataFrame input, LightGBM / XGBoost candidates
+pip install tensor-optix[pandas]
+pip install tensor-optix[discovery-boost]
 
 # GPU (Linux/WSL2, CUDA 12.8)
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
