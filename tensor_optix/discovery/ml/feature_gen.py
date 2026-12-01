@@ -26,7 +26,7 @@ from .preprocess import _as_datetime
 
 PREFIX = "fx__"
 FAMILIES = ("target_lags", "rolling_features", "volatility", "calendar_cycles", "log_transform",
-            "interactions", "group_aggregates")
+            "interactions", "group_aggregates", "expression")
 TARGET_FAMILIES = ("target_lags", "volatility")          # need past target values at prediction time
 
 
@@ -203,6 +203,13 @@ def generate(spec: FeatureSpec, table: Table, y: Optional[np.ndarray] = None,
             for j in range(i + 1, len(cols)):
                 a, b = _num(table.columns[cols[i]]), _num(table.columns[cols[j]])
                 out[f"{PREFIX}{cols[i]}_x_{cols[j]}"] = a * b
+    elif fam == "expression":
+        # a grammar expression from Expression Discovery (features only; past-only temporal operators)
+        from .expr.canonical import tree_hash
+        from .expr.evaluate import EvalCache, evaluate
+        from .expr.grammar import Node
+        node = Node.from_dict(p["tree"])
+        out[f"{PREFIX}expr_{tree_hash(node)}"] = evaluate(node, EvalCache(table, order, groups))
     elif fam == "group_aggregates":
         if groups is None:
             raise ValueError("feature family 'group_aggregates' needs the groups")

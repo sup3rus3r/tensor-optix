@@ -39,6 +39,7 @@ from .data import Table, to_table
 from .evaluate import ROW_LOSS_METRICS, evaluate_family, predict_and_score
 from .families.base import CLASSIFICATION, all_families, get_family
 from .landmarks import metric_rope, run_landmarks
+from .expr.stage import expression_discovery
 from .features import detect_candidates, feature_opportunities, scaler_opportunities
 from .leakage import detect_leakage
 from .preprocess import ColumnPipeline
@@ -300,7 +301,9 @@ def discover_ml(data: Any, target: Any = None, *, task: Optional[str] = None, gr
                 column_types: Optional[Dict[str, str]] = None, metric: Optional[str] = None,
                 families: Optional[Sequence[str]] = None, budget: Optional[Budget] = None,
                 decisions: DecisionsIn = None, seed: int = 0, holdout: float = 0.15,
-                store: Any = None, verbose: bool = False) -> DiscoveryReport:
+                store: Any = None, expressions: bool = False, expression_effort: str = "default",
+                units: Optional[Dict[str, str]] = None, expression_null_replicates: int = 0,
+                verbose: bool = False) -> DiscoveryReport:
     table = to_table(data, target, groups=groups, time=time, column_names=column_names,
                      column_types=column_types)
     if table.target is None:
@@ -559,6 +562,23 @@ def discover_ml(data: Any, target: Any = None, *, task: Optional[str] = None, gr
         fsum["scaling"] = ssum
         findings += sf2
         ff = ff + sf2
+
+        # ---- 7c. expression discovery (opt-in): its own sealed confirmation carve from the development
+        # rows; the recommendation holdout is not passed in
+        if expressions:
+            _log(verbose, "expression discovery")
+            variance_hint = any(t.get("family") in ("volatility", "rolling_features") or
+                                (t.get("trigger") or {}).get("test") == "mcleod_li" for t in fsum.get("tested", []))
+            esum, ef = expression_discovery(
+                dtab, ftypes, ydev, task=task, n_classes=k, metric=metric, seed=seed,
+                probe=(probe_name, dict(base_r.config)), kind=kind, order=f_order, time_column=f_time,
+                entity_groups=entity_groups, group_column=group_col, gap=int(sp.gap), signals=signals,
+                ranked_features=lsum.get("single_feature") or [], variance_hint=variance_hint, rope=rope,
+                ledger=ledger, units=units, drop=drops, null_replicates=expression_null_replicates,
+                effort=expression_effort, verbose=verbose)
+            fsum["expressions"] = esum
+            findings += ef
+            ff = ff + ef
     if rec.family is not None and len(hold):
         _log(verbose, f"confirming {rec.family} on the holdout")
         fam = get_family(rec.family)

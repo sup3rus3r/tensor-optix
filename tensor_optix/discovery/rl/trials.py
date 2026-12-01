@@ -57,6 +57,7 @@ class TrialResult:
     seconds: float = 0.0
     status: str = "ok"
     error: Optional[str] = None
+    trajectories: List[Any] = field(default_factory=list)     # [(obs (T, d), rewards (T,))] when recorded
 
 
 def _recurrent_agent(env, hidden: int = 64):
@@ -92,25 +93,30 @@ def make_trial_agent(variant: Variant, env, hidden=TRIAL_HIDDEN):
     return make_agent(variant.algorithm, env, hidden_sizes=tuple(hidden), device="cpu")
 
 
-def evaluate(agent, env, episodes: int, seed_base: int) -> List[float]:
+def evaluate(agent, env, episodes: int, seed_base: int, record: Optional[list] = None) -> List[float]:
     out = []
     for i in range(episodes):
         if hasattr(agent, "reset_hidden"):
             agent.reset_hidden()
         o = E.reset(env, seed=seed_base + i)
         ret, done, n = 0.0, False, 0
+        obs, rews = [], []
         while not done and n < MAX_EVAL_STEPS:
+            obs.append(np.asarray(o, dtype=np.float64).ravel())
             o, r, term, tr = E.step(env, agent.act(o))
+            rews.append(r)
             ret += r
             n += 1
             done = term or tr
         out.append(ret)
+        if record is not None and obs:
+            record.append((np.array(obs), np.array(rews, dtype=np.float64)))
     return out
 
 
 def run_trial(factory: Callable[[], Any], variant: Variant, *, wrappers: Dict[str, Any], seed: int, steps: int,
               window: int, eval_episodes: int, obs_stats: Optional[Dict[str, Any]] = None,
-              eval_seed_base: int = 1_000_000) -> TrialResult:
+              eval_seed_base: int = 1_000_000, record: bool = False) -> TrialResult:
     import torch
     from ...optimizer import RLOptimizer
     from ...pipeline.batch_pipeline import BatchPipeline
@@ -140,8 +146,10 @@ def run_trial(factory: Callable[[], Any], variant: Variant, *, wrappers: Dict[st
                 RLOptimizer(agent=agent, pipeline=pipe, optimizer=_build_noop_optimizer(),
                             max_episodes=max(1, steps // window), checkpoint_dir=ckpt, verbose=False).run()
             eval_env = E.make_wrapped(factory, w)
-            rets = evaluate(agent, eval_env, eval_episodes, eval_seed_base)
-        return TrialResult(variant, seed, float(np.mean(rets)), rets, steps, time.perf_counter() - t0)
+            traj: Optional[list] = [] if record else None
+            rets = evaluate(agent, eval_env, eval_episodes, eval_seed_base, record=traj)
+        return TrialResult(variant, seed, float(np.mean(rets)), rets, steps, time.perf_counter() - t0,
+                           trajectories=traj or [])
     except Exception as exc:                                  # a failing algorithm is a result, not a crash
         return TrialResult(variant, seed, None, [], steps, time.perf_counter() - t0, "failed",
                            f"{type(exc).__name__}: {exc}")

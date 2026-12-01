@@ -110,6 +110,29 @@ solution.predict(new_rows)
 
 Families that use past target values (`target_lags`, `volatility`) assume the target of earlier rows is known when you predict (one-step-ahead forecasting); pass that history with `predict(new_rows, target=history)`, with `NaN` for the rows to predict.
 
+## Expression discovery
+
+Feature opportunities test a fixed list of feature *families*. Expression discovery goes further: it searches for feature *expressions* nobody listed -- `log1p(x0) * x1`, `diff2(price)`, `rstd10(volume) / rmean20(volume)` -- built from a typed grammar, and keeps one only when it is confirmed on data the search never saw.
+
+```python
+report = discover(df, target="y", expressions=True)                      # opt-in
+report = discover(df, target="y", expressions=True, expression_effort="thorough",
+                  units={"open": "price", "close": "price", "volume": "shares"})
+```
+
+How it works:
+
+1. **A sealed confirmation carve** (20% of the development rows, cut with the detected structure -- the most recent rows, whole groups, or a stratified sample) is set aside *before* any search. The recommendation holdout is never touched. If the carve is too small the stage stops with `insufficient_confirmation_data` instead of reusing other data.
+2. **A typed grammar**: arithmetic (`+ - * /`, `min`, `max`), signed `log1p` / `sqrt`, `tanh`, `square`, `abs`, and -- when the rows have a time order -- `lag`, `diff` and trailing `rmean` / `rstd` / `rmin` / `rmax` windows that read only earlier rows of the same series. There is no target leaf and no way to read the future, so leaky expressions cannot be built. Declared `units` make `price + shares` impossible.
+3. **Cheap screening**: the recommended family's out-of-fold residuals on the search rows; each candidate is first projected onto the existing features (so only *new* information counts) and scored by rank correlation and a correlation ratio that catches thresholds and U-shapes.
+4. **Guided search**: genetic programming seeded by what discovery already measured (time order, changing variance, non-linearity, interactions), with canonical forms and numerical fingerprints removing duplicates (`x + x` is `2 * x` is already `x`), a bandit over operator families, and a final pass that tries every simpler sub-expression of the best candidates.
+5. **Successive halving**: screening, then paired refits on a few folds, then on all search folds -- with a per-family diversity quota and the simplest equivalent of each survivor brought into the last rung.
+6. **One-time confirmation** on the sealed rows: paired test vs the model without the expression, Holm across finalists, gain above the practical threshold, positive in at least 3 of 4 confirmation blocks; look-alikes are grouped (the simplest equivalent represents them) and every further expression must still help the model that already has the stronger ones.
+
+Confirmed expressions become `features.expression:<hash>` findings (advisory, never applied by default); accepted ones are computed by `build()` at fit and predict time. Each finalist that is not confirmed states why (not above the threshold, not significant after correction, unstable across blocks, or adding nothing beyond a stronger expression). A confirmed expression is a predictive transformation, not a claim about how the data were generated.
+
+For environments, `discover(env, expressions=True)` screens expressions over the observation history of each episode against what a value baseline leaves unexplained of the returns-to-go, then confirms finalists by training the recommended algorithm with and without the expression appended to the observation, on fresh seeds never used before (`rl.expression:<hash>` findings; `RLSolution` appends accepted expressions through a wrapper).
+
 ## Building a model from the report
 
 ```python

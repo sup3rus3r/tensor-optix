@@ -24,6 +24,7 @@ class RLSolution:
     obs_normalize: Optional[Dict[str, Any]] = None     # {"mean": [...], "std": [...]}
     action_rescale: Optional[Dict[str, Any]] = None    # {"low": [...], "high": [...]}
     rnd: bool = False
+    obs_expressions: Optional[Dict[str, Any]] = None   # {"trees": [...], "mean": [...], "std": [...], "lookback": n}
     applied: List[str] = field(default_factory=list)
     evidence_mismatch: List[str] = field(default_factory=list)
     seed: int = 0
@@ -32,6 +33,8 @@ class RLSolution:
         w: Dict[str, Any] = {}
         if self.action_rescale:
             w["action_rescale"] = self.action_rescale
+        if self.obs_expressions:
+            w["obs_expressions"] = self.obs_expressions
         if self.obs_normalize:
             w["obs_normalize"] = self.obs_normalize
         return w
@@ -69,6 +72,7 @@ class RLSolution:
 
     def describe(self) -> Dict[str, Any]:
         return {"algorithm": self.algorithm, "wrappers": sorted(self.wrappers()), "rnd": self.rnd,
+                "obs_expressions": [str(t) for t in (self.obs_expressions or {}).get("trees", [])],
                 "applied_findings": list(self.applied), "evidence_mismatch": list(self.evidence_mismatch)}
 
 
@@ -107,6 +111,13 @@ def build_rl(report: DiscoveryReport, *, family: Optional[str] = None, acknowled
             sol.rnd = True
         elif a.kind == "use_recurrent":
             sol.algorithm = "RECURRENT_PPO"
+        elif a.kind == "add_feature_family" and a.params.get("family") == "expression":
+            ex = sol.obs_expressions or {"trees": [], "mean": [], "std": [], "lookback": 0}
+            ex["trees"] += list(a.params["trees"])
+            ex["mean"] += list(a.params["mean"])
+            ex["std"] += list(a.params["std"])
+            ex["lookback"] = max(int(ex["lookback"]), int(a.params.get("lookback", 0)))
+            sol.obs_expressions = ex
         else:
             continue
         applied.append(f.id)

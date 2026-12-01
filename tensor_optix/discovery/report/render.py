@@ -669,6 +669,7 @@ def _features(d: Dict[str, Any], n: int) -> str:
     for note in (sec or {}).get("not_tried") or []:
         parts.append(f'<p class="fig-note">Not tried: {e(", ".join(note.get("families") or []))} — '
                      f'{e(note.get("reason"))}</p>')
+    parts.append(_expressions((sec or {}).get("expressions")))
     return _section("features", n, "Feature opportunities", "".join(parts),
                     "Kinds of features worth engineering. Each was triggered by a property of the data and kept "
                     "only if adding it improved the model on the same folds. Not applied unless accepted.")
@@ -677,6 +678,67 @@ def _features(d: Dict[str, Any], n: int) -> str:
 # ---------------------------------------------------------------------------
 # Families and comparisons
 # ---------------------------------------------------------------------------
+
+def _expressions(ex: Optional[Dict[str, Any]]) -> str:
+    """Expression Discovery: data budget, search funnel, confirmation table, null replicates."""
+    if not ex:
+        return ""
+    status = ex.get("status")
+    if status != "ok":
+        return _block("Expression discovery",
+                      f'<p class="empty">Not run: {e(status)} — {e(ex.get("reason"))}.</p>')
+    out = []
+    budget = {"search rows": ex.get("search_rows"), "confirmation rows (sealed)": ex.get("confirmation_rows"),
+              "confirmation carve": ex.get("confirmation_carve"), "episodes": ex.get("episodes"),
+              "confirmation seeds (fresh)": ex.get("confirmation_seeds"), "probe model": ex.get("probe_family"),
+              "effort": ex.get("effort"), "units": ", ".join(f"{k}={v}" for k, v in (ex.get("units") or {}).items())
+              or None}
+    out.append(_spec({k: v for k, v in budget.items() if v is not None}))
+    st = ex.get("search") or {}
+    funnel = [{"stage": "generated", "count": st.get("generated")},
+              {"stage": "rejected by the grammar", "count": st.get("invalid")},
+              {"stage": "duplicate trees", "count": st.get("duplicate_tree")},
+              {"stage": "degenerate values", "count": st.get("degenerate")},
+              {"stage": "no new information / duplicate values", "count": st.get("duplicate_value")},
+              {"stage": "screened", "count": st.get("evaluated")}]
+    funnel += [{"stage": f"rung: {r.get('rung')} ({r.get('folds')} folds)", "count": r.get("kept")}
+               for r in ex.get("rungs") or []]
+    out.append(_table(funnel, ["stage", "count"]))
+    fin = ex.get("finalists") or []
+    if fin:
+        chart_rows = [{"label": r.get("expression"), "sub": "confirmed" if r.get("confirmed") else r.get("verdict"),
+                       "mean": r.get("gain"), "lo": (r.get("interval") or [None, None])[0],
+                       "hi": (r.get("interval") or [None, None])[1],
+                       "tone": "pos" if r.get("confirmed") and not r.get("overlaps") else ""} for r in fin]
+        rope = fin[0].get("rope")
+        rows = [{"expression": r.get("expression"), "complexity": r.get("complexity"),
+                 "search gain": r.get("search_gain"), "confirmation gain": r.get("gain"),
+                 "95% CI": interval(r.get("interval")) if r.get("interval") else None,
+                 "p (Holm)": r.get("p_holm"),
+                 ("seeds +" if ex.get("confirmation_seeds") else "blocks +"): r.get("blocks_positive"),
+                 "verdict": r.get("verdict"),
+                 "result": "confirmed" if r.get("confirmed") and not r.get("overlaps") else
+                 (r.get("reason") or "not confirmed")} for r in fin]
+        out.append(svg.forest(chart_rows, title="gain on the sealed confirmation rows", direction="0 = no change",
+                              reference=0.0, rope=rope))
+        out.append(_table(rows, list(rows[0].keys())))
+    else:
+        out.append('<p class="empty">No candidate survived the search rungs with a positive gain; nothing was '
+                   'sent to confirmation.</p>')
+    top = ex.get("top_screened") or []
+    if top:
+        out.append("<details><summary>Best screened expressions (search partition only)</summary>"
+                   + _table(top, ["expression", "score", "family", "complexity"]) + "</details>")
+    nr = ex.get("null_replicates")
+    if nr:
+        out.append(f'<p class="fig-note">Null calibration on this data: {e(nr.get("with_a_confirmed_expression"))} '
+                   f'of {e(nr.get("replicates"))} searches on a target with its link to the features broken '
+                   f'confirmed an expression (rate {e(num(nr.get("rate"), 3))}).</p>')
+    note = ("Expressions are built from a typed grammar (features only; temporal operators read only earlier rows), "
+            "searched on the search rows, and tested once on confirmation rows the search never saw. "
+            "A confirmed expression is a predictive transformation, not a claim about how the data were generated.")
+    return _block("Expression discovery", "".join(out), e(note))
+
 
 def _random_reference(d: Dict[str, Any]) -> Optional[float]:
     secs = (d.get("profile") or {}).get("sections") or {}

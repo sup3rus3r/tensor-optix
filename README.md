@@ -90,7 +90,10 @@ For a dataset it:
 - looks for leakage (a single column that predicts the target almost perfectly, identifiers, predictive missingness) and train/test shift;
 - runs cheap landmark models to show whether the problem has signal, non-linearity or interactions;
 - compares candidate families (linear, naive Bayes, k-NN, MLP, boosted trees) on identical folds, adding CV repeats while the leaders cannot be separated;
-- recommends the simplest family that is not worse than the best, scores it once on the holdout, and suggests feature families and scalers that measurably help.
+- recommends the simplest family that is not worse than the best, scores it once on the holdout, and suggests feature families and scalers that measurably help;
+- optionally (`expressions=True`) searches a typed grammar for new feature expressions (`log1p(x0) * x1`, `diff2(price)`, `rstd10(volume) / rmean20(volume)`) and keeps only those confirmed on a sealed carve of rows the search never saw.
+
+When neither LightGBM nor XGBoost is installed, boosted trees use tensor-optix's native implementation (`tensor_optix.gbdt`).
 
 For a Gymnasium environment, the same entry point probes the environment with a random policy (spaces, reward sparsity and scale, observation scale, determinism, partial observability). It then trains every applicable algorithm (PPO / DQN for discrete actions, SAC / TD3 / PPO for continuous ones) for the same steps on the same seeds, and recommends one:
 
@@ -100,6 +103,13 @@ from tensor_optix.discovery import discover, Budget
 
 report = discover(gym.make("CartPole-v1"))
 report = discover("Pendulum-v1", kind="rl", budget=Budget(env_steps=300_000))
+```
+
+With `expressions=True`, it also screens expressions over each episode's observation history (for example, a velocity recovered from consecutive positions). It then confirms the finalists by training the recommended algorithm with and without each expression on fresh seeds. Accepted expressions are appended to the observation by an environment wrapper.
+
+```python
+report = discover(df, target="y", expressions=True, units={"open": "price", "volume": "shares"})
+report = discover(make_my_env, kind="rl", expressions=True)
 ```
 
 Discovery **advises; it never changes anything on its own**. Every finding has a stable id and a severity (`info`, `advisory`, `warning`, `critical`). You accept or reject each one, and `build()` applies only the accepted findings:

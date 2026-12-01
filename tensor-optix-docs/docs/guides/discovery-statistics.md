@@ -91,6 +91,22 @@ For time-ordered data, the same per-feature tests compare the earliest third wit
 
 **Trials**: each (algorithm, seed) trains a fresh agent on a fresh, seeded environment for the same number of steps (`RLOptimizer`, best checkpoint restored, no online tuning), then the mean return over fixed evaluation episodes is the seed's score. Seeds are independent replicates, so comparisons use a plain paired t interval over seeds; ROPE = 5% of |leader - random policy|. Variants are Holm-adjusted among themselves. Torch runs in `fork_rng` on the CPU and numpy's / the stdlib's global RNGs are restored after each trial.
 
+## Expression discovery
+
+**Data responsibilities.** Search rows (screening, GP, halving), confirmation rows (carved first, structure-aware, 20%, read once) and the recommendation holdout (not passed to the stage) never mix. Minimum confirmation size: 200 rows and 20 per class.
+
+**Screening.** Residuals of the probe family, each from the fold in which the row was held out: `y - ŷ` (regression), `(y - μ)/√μ` (counts), `y - p` (binary), per class `y_k - p_k` (multiclass, maximum over classes). The candidate is residualised on the standardised raw features (least squares) -- the added-variable construction -- and scored by `max(|Spearman ρ|, η_adj)` where `η_adj = sqrt(max(0, η² - (B-1)/(n-1)))` over `B = 10` quantile bins. Scores rank candidates only; they are never tests.
+
+**Duplicates.** Canonical trees (commutative ordering, constant folding, identities) and unit-length fingerprints of the residualised values on a fixed reference sample: `|cos| ≥ 0.999` is the same information (the simpler expression is kept); a candidate whose residualised values are constant carries nothing new. For tree probes a monotone transform of a single column is also a duplicate.
+
+**Halving.** Rungs keep `(50, 12, 5)` candidates by default (`quick`: `(20, 6, 3)`, `thorough`: `(100, 20, 8)`); refit rungs rank by the lower bound of the paired corrected interval, bounds within one ROPE are ties won by the simpler expression, half of each rung's slots are shared out by operator family, and the simplest pool member carrying the same information (`|cos| ≥ 0.8`) as each survivor joins the last rung.
+
+**Confirmation.** Probe fitted on the search rows with and without each finalist, evaluated on the confirmation rows. Row-decomposable metrics: per-row loss differences with Newey-West / Andrews (time order), cluster means (groups) or plain standard errors; other metrics: paired bootstrap (rows, whole groups or moving blocks, 1000 resamples). Confirmed = interval clears the ROPE, Holm-adjusted p < 0.05, gain positive in ≥ 3 of 4 blocks. Overlap groups (`|cos| ≥ 0.9`) are represented by their simplest member within one ROPE of the group's best; each further representative must improve the model that already includes the stronger ones (same paired test, conditional).
+
+**Calibration.** The slow suite reruns the complete search and confirmation on null datasets (a linear relationship only; nothing for expressions to add) for iid, grouped and time-ordered structure, requiring a Clopper-Pearson upper bound ≤ 0.08 on "any confirmed expression". Structure-aware null targets (`expr/nulls.py`: permutation, whole-group permutation, circular shift, block permutation) are also available at run time through `expression_null_replicates=`.
+
+**Reinforcement learning.** Rows are steps of the random-policy probe and of evaluation episodes of the leading algorithm (one fresh seed); target = discounted return-to-go (γ = 0.99); folds grouped by episode; temporal operators run within episodes. Finalists (at most 2) are confirmed with real training on 3 fresh seeds per arm: paired t over seeds, ROPE = 5% of |leader - random|, Holm, gain positive on every seed. The stage checks before spending anything that the step budget can pay for this.
+
 ## Calibration
 
 Each detector is run on 200 seeded *null* datasets (no planted effect). The exact (Clopper-Pearson) upper 95% bound of its false-alarm rate must be <= 0.08; the test suite enforces this (`tests/test_discovery/test_calibration.py`, marked `slow`). The same suite checks that two exchangeable families on strongly autocorrelated series (AR coefficient 0.95) are rarely declared different by the pooled comparison, and that null datasets built to trigger every feature detector (skewed noise columns, a datetime column, a persistent irrelevant feature) rarely get a feature family or scaler recommended.

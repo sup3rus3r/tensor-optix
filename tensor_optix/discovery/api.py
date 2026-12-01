@@ -27,7 +27,9 @@ def discover(data: Any, target: Any = None, *, kind: str = "auto", task: Optiona
              column_names: Optional[Sequence[str]] = None, column_types: Optional[Dict[str, str]] = None,
              metric: Optional[str] = None, families: Optional[Sequence[str]] = None,
              budget: Optional[Budget] = None, decisions: Any = None, seed: int = 0,
-             holdout: float = 0.15, store: Any = None, verbose: bool = False) -> DiscoveryReport:
+             holdout: float = 0.15, store: Any = None, expressions: bool = False,
+             expression_effort: str = "default", units: Optional[Dict[str, str]] = None,
+             expression_null_replicates: int = 0, verbose: bool = False) -> DiscoveryReport:
     """
     Understand a dataset, find the model family that fits it, and explain why.
 
@@ -51,6 +53,11 @@ def discover(data: Any, target: Any = None, *, kind: str = "auto", task: Optiona
         seed:   everything is reproducible given the seed.
         holdout: fraction of rows kept aside to confirm the recommendation (0 = none).
         store:  an ``ExperimentStore`` (or a ledger path) to record the run in; opt-in.
+        expressions: run Expression Discovery (typed expression search with a sealed confirmation
+                carve); opt-in. ``expression_effort``: "quick" | "default" | "thorough".
+        units:  optional {column: unit} declarations enabling dimensional checks in expressions.
+        expression_null_replicates: rerun the whole expression search on that many null targets and
+                report how often it "confirms" something (calibration on your own data).
         verbose: print progress.
     """
     if kind not in ("auto", "ml", "rl"):
@@ -61,12 +68,15 @@ def discover(data: Any, target: Any = None, *, kind: str = "auto", task: Optiona
             raise ValueError("target= is for datasets; an environment has no target")
         from .rl.pipeline import discover_rl
         return discover_rl(data, families=families, budget=budget, decisions=decisions, seed=seed,
-                           store=store, verbose=verbose)
+                           store=store, verbose=verbose, expressions=expressions,
+                           expression_effort=expression_effort if expression_effort != "default" else "quick")
     from .ml.pipeline import discover_ml
     return discover_ml(data, target, task=task, groups=groups, time=time, test=test,
                        column_names=column_names, column_types=column_types, metric=metric,
                        families=families, budget=budget, decisions=decisions, seed=seed,
-                       holdout=holdout, store=store, verbose=verbose)
+                       holdout=holdout, store=store, expressions=expressions,
+                       expression_effort=expression_effort, units=units,
+                       expression_null_replicates=expression_null_replicates, verbose=verbose)
 
 
 def discover_ml(*args, **kwargs) -> DiscoveryReport:

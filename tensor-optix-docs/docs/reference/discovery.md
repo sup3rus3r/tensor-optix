@@ -34,6 +34,10 @@ discover(data, target=None, *, kind="auto", task=None, groups=None, time=None, t
 | `seed` | reproducibility seed |
 | `holdout` | fraction kept aside for the final estimate; `0` = none |
 | `store` | `ExperimentStore` or ledger path; the run is recorded there |
+| `expressions` | `False` (default) / `True`: run Expression Discovery (datasets and environments) |
+| `expression_effort` | `"quick"`, `"default"`, `"thorough"` (search size; environments default to `"quick"`) |
+| `units` | `{column: unit}`; enables dimensional checks in expressions (never inferred) |
+| `expression_null_replicates` | rerun the whole expression search on that many structure-aware null targets and report how often it confirms something |
 
 ## Budget
 
@@ -98,14 +102,14 @@ Applies the findings whose decision is **accepted**. Raises `PendingCriticalFind
 | `fit(data, target=None, *, groups=None, time=None)` | train on all rows |
 | `predict(data, target=None)` | predictions; original class labels for classification. `target` (the known history, `NaN` for rows to predict) is needed only when an accepted feature family uses past target values |
 | `predict_proba(data, target=None)` | class probabilities (classification) |
-| `features`, `scaling` | accepted feature families (specs) and per-column scalers the solution applies |
+| `features`, `scaling` | accepted feature families (specs, including `family="expression"` trees) and per-column scalers the solution applies |
 | `cross_validate(data, target=None, *, groups=None, time=None, repeats=1, n_splits=None)` | `ExperimentResult` with the built split |
 | `splitter(n_splits=None)` | the CV splitter (`KFold`, `StratifiedKFold`, `GroupKFold`, `StratifiedGroupKFold`, `ForwardChaining`) |
 | `describe()` | family, config, split, dropped columns, types, applied findings, mismatches |
 
 ## RLSolution
 
-`report.build()` on an environment report. `algorithm` (`PPO`, `DQN`, `SAC`, `TD3`, `RECURRENT_PPO`), `action_rescale`, `obs_normalize`, `rnd`, `applied`, `evidence_mismatch`.
+`report.build()` on an environment report. `algorithm` (`PPO`, `DQN`, `SAC`, `TD3`, `RECURRENT_PPO`), `action_rescale`, `obs_normalize`, `rnd`, `obs_expressions` (accepted `rl.expression:*` findings, appended to the observation by `ExpressionObservation`), `applied`, `evidence_mismatch`.
 
 | | |
 |---|---|
@@ -116,6 +120,16 @@ Applies the findings whose decision is **accepted**. Raises `PendingCriticalFind
 
 Environment findings use the `env` category: `env.spaces`, `env.sparse_reward`, `env.reward_scale`, `env.obs_scale`, `env.action_rescale` (`wrap_action_rescale`, applied in trials), `env.unbounded_actions`, `env.determinism`, `env.partial_observability`; validated variants: `rl.obs_normalize` (`wrap_obs_normalize`), `rl.rnd` (`add_rnd`), `rl.recurrent` (`use_recurrent`).
 
+## Expression findings
+
+| Id | Meaning | Action |
+|---|---|---|
+| `features.expression:<hash>` | an expression confirmed on the sealed confirmation rows (datasets) | `add_feature_family` with `family="expression"`, the serialised tree, and `time` / `groups` for temporal expressions |
+| `rl.expression:<hash>` | an observation-history expression confirmed on fresh RL seeds | `add_feature_family` with `family="expression"`, `domain="rl"`, trees and standardisation statistics |
+| `limitation.expression_confirmation` | the stage did not run: `insufficient_confirmation_data` | — |
+
+`profile.sections["features"]["expressions"]` holds the data budget, search statistics, rung funnel, the best screened expressions and every finalist with its confirmation result and reason. The grammar lives in `tensor_optix.discovery.ml.expr` (`Node`, `Context`, `check`, `canonicalize`, `evaluate`), versioned by `EXPR_GRAMMAR_VERSION`.
+
 ## Ledger records
 
-With `store=`: a parent experiment (`algorithm="discovery"`, `task_env="discovery:<fingerprint>"`, `config["role"]="discovery"`), a child per trial (`algorithm="discovery_trial"`, `config={"role": "discovery_trial", "family": ..., "family_config": ...}`, CV mean and interval in `final_metrics`), and parent events `discovery.profile`, `discovery.finding`, `discovery.decision`, `discovery.recommendation`, `discovery.budget`. No ledger schema change; configs never use the keys the method selector reads as evidence (`sampler`, `op_name`, `is_baseline`).
+With `store=`: a parent experiment (`algorithm="discovery"`, `task_env="discovery:<fingerprint>"`, `config["role"]="discovery"`), a child per trial (`algorithm="discovery_trial"`, `config={"role": "discovery_trial", "family": ..., "family_config": ...}`, CV mean and interval in `final_metrics`), and parent events `discovery.profile`, `discovery.finding`, `discovery.decision`, `discovery.recommendation`, `discovery.budget`. Expression Discovery adds `discovery.expr_rung` (one per halving rung) and `discovery.expr_finalists` events. No ledger schema change; configs never use the keys the method selector reads as evidence (`sampler`, `op_name`, `is_baseline`).

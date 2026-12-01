@@ -77,15 +77,70 @@ def flat_obs(obs) -> Optional[np.ndarray]:
 # ---------------------------------------------------------------------------
 
 def make_wrapped(factory: Callable[[], Any], wrappers: Dict[str, Any]):
-    """Apply discovery's wrappers in a fixed order: action rescale, then observation normalisation."""
+    """Apply discovery's wrappers in a fixed order: action rescale, expression features (computed on the
+    raw observation, appended standardised), then observation normalisation of the raw dimensions."""
     env = factory()
     if wrappers.get("action_rescale"):
         p = wrappers["action_rescale"]
         env = ActionRescale(env, np.asarray(p["low"], dtype=np.float64), np.asarray(p["high"], dtype=np.float64))
+    if wrappers.get("obs_expressions"):
+        p = wrappers["obs_expressions"]
+        env = ExpressionObservation(env, p["trees"], p["mean"], p["std"], int(p.get("lookback", 0)))
     if wrappers.get("obs_normalize"):
         p = wrappers["obs_normalize"]
         env = FixedObsNormalize(env, np.asarray(p["mean"], dtype=np.float64), np.asarray(p["std"], dtype=np.float64))
     return env
+
+
+class ExpressionObservation(gym.Wrapper):
+    """
+    Appends grammar expressions over the observation history of the current
+    episode (``obs_0 .. obs_{d-1}``; temporal operators read only this and
+    earlier steps of the episode). Values are standardised with statistics
+    from discovery's rollouts and clipped to +-10; steps without enough history
+    give 0.
+    """
+
+    def __init__(self, env, trees, mean, std, lookback: int):
+        super().__init__(env)
+        from collections import deque
+        from ..ml.expr.grammar import Node
+        self._nodes = [Node.from_dict(t) for t in trees]
+        self._mean = np.asarray(mean, dtype=np.float64)
+        self._std = np.where(np.asarray(std, dtype=np.float64) > 1e-12, np.asarray(std, dtype=np.float64), 1.0)
+        self._d = int(np.prod(env.observation_space.shape))
+        self._buf = deque(maxlen=max(1, lookback + 1))
+        k = len(self._nodes)
+        low = np.concatenate([np.asarray(env.observation_space.low, dtype=np.float32).ravel(), np.full(k, -10.0)])
+        high = np.concatenate([np.asarray(env.observation_space.high, dtype=np.float32).ravel(), np.full(k, 10.0)])
+        self.observation_space = gym.spaces.Box(low.astype(np.float32), high.astype(np.float32), dtype=np.float32)
+
+    def _aug(self, obs):
+        from ..ml.data import Table
+        from ..ml.expr.evaluate import EvalCache, evaluate
+        o = np.asarray(obs, dtype=np.float64).ravel()
+        self._buf.append(o)
+        H = np.array(self._buf)
+        t = Table(columns={f"obs_{i}": H[:, i] for i in range(self._d)})
+        cache = EvalCache(t, np.arange(len(H)))
+        vals = np.array([evaluate(n, cache)[-1] for n in self._nodes])
+        z = np.clip(np.nan_to_num((vals - self._mean) / self._std, nan=0.0), -10.0, 10.0)
+        return np.concatenate([o, z]).astype(np.float32)
+
+    def reset(self, **kwargs):
+        self._buf.clear()
+        out = self.env.reset(**kwargs)
+        if isinstance(out, tuple) and len(out) == 2:
+            return self._aug(out[0]), out[1]
+        return self._aug(out)
+
+    def step(self, action):
+        out = self.env.step(action)
+        if len(out) == 5:
+            o, r, term, trunc, info = out
+            return self._aug(o), r, term, trunc, info
+        o, r, done, info = out
+        return self._aug(o), r, done, info
 
 
 class FixedObsNormalize(gym.ObservationWrapper):
@@ -96,11 +151,13 @@ class FixedObsNormalize(gym.ObservationWrapper):
         super().__init__(env)
         self._mean = mean.astype(np.float32)
         self._std = np.where(std > 1e-8, std, 1.0).astype(np.float32)
-        n = self._mean.shape
-        self.observation_space = gym.spaces.Box(-10.0, 10.0, shape=n, dtype=np.float32)
+        self.observation_space = gym.spaces.Box(-10.0, 10.0, shape=env.observation_space.shape, dtype=np.float32)
 
     def observation(self, obs):
-        return np.clip((np.asarray(obs, dtype=np.float32) - self._mean) / self._std, -10.0, 10.0)
+        o = np.asarray(obs, dtype=np.float32).copy()
+        d = len(self._mean)                                     # raw dimensions; appended features pass through
+        o[:d] = np.clip((o[:d] - self._mean) / self._std, -10.0, 10.0)
+        return o
 
 
 class ActionRescale(gym.ActionWrapper):

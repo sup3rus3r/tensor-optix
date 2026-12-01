@@ -145,7 +145,8 @@ def _profile_only_report(sections, findings, limitations, budget, ledger, seed, 
 
 def discover_rl(env: Any, *, families: Optional[Sequence[str]] = None, budget: Optional[Budget] = None,
                 decisions: Any = None, seed: int = 0, store: Any = None, verbose: bool = False,
-                eval_episodes: int = EVAL_EPISODES) -> DiscoveryReport:
+                eval_episodes: int = EVAL_EPISODES, expressions: bool = False,
+                expression_effort: str = "quick") -> DiscoveryReport:
     from ..ml.pipeline import _Applier, _normalise_decisions
     budget = budget or default_rl_budget()
     ledger = BudgetLedger(budget)
@@ -202,6 +203,10 @@ def discover_rl(env: Any, *, families: Optional[Sequence[str]] = None, budget: O
     # budget split: every planned trial plus a reserve for refinement (up to MAX_SEEDS - BASE_SEEDS extra
     # seeds for the leader and one runner-up)
     reserve_trials = 2 * (MAX_SEEDS - BASE_SEEDS)
+    if expressions:
+        # expression discovery: one rollout trial + fresh seeds for the base and each finalist
+        from .expr_stage import CONFIRM_SEEDS, MAX_FINALISTS
+        reserve_trials += 1 + CONFIRM_SEEDS * (1 + MAX_FINALISTS)
     steps = int(np.clip(remaining / ((len(base) + planned_variants) * BASE_SEEDS + reserve_trials), 2_000, 200_000))
     summary.update({"steps_per_trial": steps, "seeds": BASE_SEEDS, "eval_episodes": eval_episodes,
                     "random_return": random_mean})
@@ -301,6 +306,18 @@ def discover_rl(env: Any, *, families: Optional[Sequence[str]] = None, budget: O
                                p_value=q, details={"variant": vk, "base": bk, "rope": rope}, seed=seed),),
             confidence="moderate", confidence_basis="paired seeds, Holm-adjusted across the variants tried",
             suggested_action=act, default_applied=False))
+
+    # ---- expression discovery (opt-in): cheap screen on rollouts, confirmation with fresh RL seeds
+    if expressions and rec.family is not None:
+        from .expr_stage import rl_expression_discovery
+        _log(verbose, "expression discovery")
+        lv = runner.variants[rec.family]
+        esum, ef = rl_expression_discovery(
+            factory, facts, lv, wrappers=wrappers, obs_stats=obs_stats, steps=steps,
+            window=_window(lv.algorithm, mean_len, steps), eval_episodes=eval_episodes, ledger=ledger, seed=seed,
+            random_mean=random_mean, rope=rope, effort=expression_effort, verbose=verbose)
+        sections["features"] = {"expressions": esum}
+        findings += ef
 
     for k, why in runner.skipped:
         fid = f"budget.skipped:variant={k.split(' ')[0]}"

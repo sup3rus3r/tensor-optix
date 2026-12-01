@@ -99,6 +99,12 @@ def record_report(report: DiscoveryReport, store: Union[str, Any]) -> Dict[str, 
             emit("discovery.finding", f.to_dict())
         emit("discovery.decision", {k: v.to_dict() for k, v in report.decisions().items()})
         emit("discovery.recommendation", rec.to_dict() if rec is not None else {})
+        ex = ((report.profile.sections.get("features") or {}).get("expressions") or {})
+        for rung in ex.get("rungs") or []:
+            emit("discovery.expr_rung", rung)
+        if ex.get("finalists") is not None:
+            emit("discovery.expr_finalists", {"status": ex.get("status"), "finalists": ex.get("finalists"),
+                                               "search": ex.get("search")})
         emit("discovery.budget", {"requested": report.budget_requested, "used": report.budget_used})
         final = {}
         if rec is not None and rec.expected_score is not None:

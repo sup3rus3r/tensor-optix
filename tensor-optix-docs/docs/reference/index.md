@@ -17,5 +17,6 @@ This section documents every public class and function in tensor-optix, organize
 - **[ml_core](ml-core.md)** - `BaseMLModel`, `Trainer`, metrics, LR schedules, transfer learning.
 - **[ML mode (legacy)](ml.md)** - training arbitrary `nn.Module`s with the RL loop.
 - **[Learning-to-Learn Engine](learning-to-learn.md)** - ledger, concurrent scheduler, selection, nanonets, strategy discovery, live runtime.
+- **[Discovery](discovery.md)** - `discover`, `Budget`, `DiscoveryReport` (findings, accept/reject, HTML), `MLSolution` / `RLSolution`, expression discovery, ledger events.
 - **[Exploration](exploration.md)** - `RNDPipeline` (Random Network Distillation).
 - **[Neuroevo](neuroevo/index.md)** - the dynamic-topology policy subsystem.
