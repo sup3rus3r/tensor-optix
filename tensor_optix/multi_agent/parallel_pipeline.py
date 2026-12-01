@@ -87,6 +87,7 @@ class ParallelMultiAgentPipeline:
                 aid: {
                     "observations": [], "actions": [], "rewards": [],
                     "terminated": [], "truncated": [], "infos": [],
+                    "truncation_obs": {},
                 }
                 for aid in self._env.possible_agents
             }
@@ -118,6 +119,12 @@ class ParallelMultiAgentPipeline:
                     per_seat[aid]["terminated"].append(bool(terminations.get(aid, False)))
                     per_seat[aid]["truncated"].append(bool(truncations.get(aid, False)))
                     per_seat[aid]["infos"].append(infos.get(aid, {}))
+                    # Cut by a time limit: keep the observation this seat
+                    # reached so learners can bootstrap its future value.
+                    if (truncations.get(aid, False) and not terminations.get(aid, False)
+                            and aid in next_obs):
+                        idx = len(per_seat[aid]["rewards"]) - 1
+                        per_seat[aid]["truncation_obs"][idx] = self._encode(aid, next_obs[aid])
 
                 self._obs = next_obs
 
@@ -144,6 +151,7 @@ class ParallelMultiAgentPipeline:
                         ),
                     },
                     final_obs=None if last_done else self._encode(aid, self._obs.get(aid)) if aid in self._obs else None,
+                    truncation_obs=data["truncation_obs"] or None,
                 )
             yield window
             self._window_counter += 1

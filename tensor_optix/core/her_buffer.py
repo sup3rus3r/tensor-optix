@@ -139,7 +139,11 @@ class HERReplayBuffer:
         next_obs_list:
             Next observations.  Shape [T, env_obs_dim + goal_dim].
         done_list:
-            Done flags.  Shape [T].  1.0 = episode over.
+            Termination flags.  Shape [T].  1.0 = the episode reached a true
+            terminal state at step t (no future value).  Leave it 0.0 on a
+            step cut by a time limit and pass the observation at the cutoff
+            as its next observation, so the target bootstraps from it.  The
+            last step always ends the stored episode either way.
         achieved_goals:
             Achieved goals **after** each transition.
             ``achieved_goals[t]`` = ``next_obs["achieved_goal"]`` at step t.
@@ -160,6 +164,7 @@ class HERReplayBuffer:
             self._inner.push(
                 obs_list[t], act_list[t], float(rew_list[t]),
                 next_obs_list[t], float(done_list[t]),
+                episode_end=(t == T - 1) or bool(done_list[t]),
             )
         self._inner.flush_episode()
 

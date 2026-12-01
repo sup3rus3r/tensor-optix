@@ -92,9 +92,10 @@ def _actor_loop(
     torch.manual_seed(seed + actor_id * 7919)
     np.random.seed(seed + actor_id * 7919)
 
+    from tensor_optix.core.step_api import normalize_reset, normalize_step
+
     env = env_factory()
-    reset_result = env.reset(seed=seed + actor_id)
-    obs = reset_result[0] if isinstance(reset_result, tuple) else reset_result
+    obs, _ = normalize_reset(env.reset(seed=seed + actor_id))
 
     obs_buf:  List = []
     act_buf:  List = []
@@ -102,6 +103,7 @@ def _actor_loop(
     done_buf: List = []
     logp_buf: List = []
     val_buf:  List = []
+    cut_buf:  List = []   # V(state at a time-limit cutoff), NaN elsewhere
 
     try:
         while not stop_event.is_set():
@@ -116,8 +118,15 @@ def _actor_loop(
                 logp   = float(lp_all[0, action].item())
                 value  = float(critic(obs_t).squeeze().item())
 
-            next_obs, reward, terminated, truncated, _ = env.step(action)
+            next_obs, reward, terminated, truncated, _ = normalize_step(env.step(action))
             done = bool(terminated or truncated)
+            cut_value = float("nan")
+            if truncated and not terminated:
+                # Cut by a time limit: the episode had a future worth V(next_obs).
+                with torch.no_grad():
+                    cut_value = float(critic(torch.as_tensor(
+                        np.atleast_1d(next_obs).astype(np.float32)
+                    ).unsqueeze(0)).squeeze().item())
 
             obs_np = np.atleast_1d(obs).astype(np.float32)
             obs_buf.append(obs_np)
@@ -126,10 +135,10 @@ def _actor_loop(
             done_buf.append(done)
             logp_buf.append(logp)
             val_buf.append(value)
+            cut_buf.append(cut_value)
 
             if done:
-                reset_result = env.reset()
-                obs = reset_result[0] if isinstance(reset_result, tuple) else reset_result
+                obs, _ = normalize_reset(env.reset())
             else:
                 obs = next_obs
 
@@ -148,6 +157,7 @@ def _actor_loop(
                     "rewards":             np.array(rew_buf,  dtype=np.float32),
                     "dones":               np.array(done_buf, dtype=bool),
                     "behaviour_log_probs": np.array(logp_buf, dtype=np.float32),
+                    "truncation_values":   np.array(cut_buf,  dtype=np.float32),
                     # values[T+1]: V(s_0)..V(s_{T-1}), bootstrap_val at index T
                     "values":              np.array(
                         val_buf + [bootstrap_val], dtype=np.float32
@@ -169,6 +179,7 @@ def _actor_loop(
                 done_buf.clear()
                 logp_buf.clear()
                 val_buf.clear()
+                cut_buf.clear()
     finally:
         env.close()
 
@@ -360,6 +371,7 @@ class AsyncActorLearner:
                     gamma=self._gamma,
                     rho_bar=self._rho_bar,
                     c_bar=self._c_bar,
+                    truncation_values=traj.get("truncation_values"),
                 )
 
                 # ── Losses ────────────────────────────────────────────────

@@ -33,6 +33,11 @@ class LivePipeline(BasePipeline):
     - LivePipeline.every_n_steps(n)
     - LivePipeline.every_n_seconds(n)
     - LivePipeline.on_done_signal()   (default)
+
+    Time-limit cutoffs: the stream supplies no observation after a truncated
+    step, so EpisodeData.truncation_obs stays None and learners treat a
+    truncated step like a terminated one (future value zero), logging a
+    one-time warning.
     """
 
     def __init__(

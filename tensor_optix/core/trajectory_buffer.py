@@ -1,5 +1,57 @@
+import logging
 import numpy as np
-from typing import Dict, Generator, List
+from typing import Any, Callable, Dict, Generator, List, Mapping, Optional
+
+logger = logging.getLogger(__name__)
+
+_warned_missing_truncation_obs = False
+
+
+def truncation_successors(episode_data) -> Dict[int, Any]:
+    """
+    {t: observation after step t} for every step t of the window that ended by
+    truncation (truncated and not terminated) and whose post-cutoff observation
+    the pipeline recorded in EpisodeData.truncation_obs.
+
+    A truncated step missing from the result is treated as terminal by the
+    learners (future value zeroed); this is logged once per process. It only
+    happens with pipelines that cannot observe the state after the cutoff
+    (for example LivePipeline, whose data source supplies no successor).
+    """
+    global _warned_missing_truncation_obs
+    stored = getattr(episode_data, "truncation_obs", None) or {}
+    out: Dict[int, Any] = {}
+    missing = 0
+    for t, (term, trunc) in enumerate(zip(episode_data.terminated, episode_data.truncated)):
+        if trunc and not term:
+            obs = stored.get(t)
+            if obs is None:
+                missing += 1
+            else:
+                out[t] = obs
+    if missing and not _warned_missing_truncation_obs:
+        _warned_missing_truncation_obs = True
+        logger.warning(
+            "%d truncated step(s) carry no post-cutoff observation "
+            "(EpisodeData.truncation_obs); their future value is zeroed as if the "
+            "episode had terminated. BatchPipeline, VectorBatchPipeline and the "
+            "PettingZoo pipelines record it; LivePipeline, custom pipelines and "
+            "make_agent(neuroevo=True)'s SAC cannot. Custom pipelines should set "
+            "truncation_obs for time-limit cutoffs. (Logged once.)",
+            missing,
+        )
+    return out
+
+
+def resolve_truncation_values(episode_data, critic_fn: Callable[[Any], float]) -> Dict[int, float]:
+    """
+    {t: V(observation after step t)} for every truncated step whose post-cutoff
+    observation is known. Pass the result to compute_gae(truncation_values=...).
+
+    critic_fn: callable obs -> float, the critic's V(obs) for one observation,
+    the same function used for the window-end bootstrap.
+    """
+    return {t: float(critic_fn(obs)) for t, obs in truncation_successors(episode_data).items()}
 
 
 def compute_gae(
@@ -10,14 +62,23 @@ def compute_gae(
     gae_lambda: float = 0.95,
     last_value=0.0,
     n_envs: int = 1,
+    truncation_values: Optional[Mapping[int, float]] = None,
 ) -> tuple:
     """
     Generalized Advantage Estimation (GAE-λ) over a flat rollout buffer.
 
     Handles episode boundaries within the buffer correctly: when dones[t] is True,
-    the next-state bootstrap and future-advantage propagation are both zeroed out
-    via the next_non_terminal mask. This means a single window can contain multiple
-    episode fragments without needing separate per-episode buffers.
+    advantage propagation from the next episode is cut, and the next-state
+    bootstrap is zeroed unless truncation_values supplies V of the state reached
+    at step t (a time-limit cutoff, not a true ending). This means a single window
+    can contain multiple episode fragments without needing separate per-episode
+    buffers.
+
+    truncation_values: {t: V(s_{t+1})} for steps t that ended by truncation, from
+        resolve_truncation_values(). At such a step the TD error is
+        r_t + gamma * V(s_{t+1}) - V(s_t); the advantage still does not
+        propagate across the boundary. Entries for steps with dones[t] False
+        are ignored. None (default) treats every done step as terminal.
 
     n_envs: number of parallel environments whose transitions are interleaved in
         the flat buffer, i.e. index t*n_envs + i holds env i's timestep t (the
@@ -54,6 +115,7 @@ def compute_gae(
     T = len(rewards)
     advantages = np.zeros(T, dtype=np.float32)
     values_arr = np.array(values, dtype=np.float32)
+    trunc_values = truncation_values or {}
 
     if n_envs > 1:
         last_values = np.broadcast_to(np.asarray(last_value, dtype=np.float32), (n_envs,))
@@ -65,11 +127,17 @@ def compute_gae(
         last_gae = 0.0
         env_last_value = float(last_values[env_i]) if last_values is not None else float(last_value)
         for pos, t in enumerate(reversed(list(env_indices))):
-            next_non_terminal = 1.0 - float(dones[t])
-            is_last_step_for_env = (pos == 0)
-            next_value = env_last_value if is_last_step_for_env else values_arr[t + n_envs]
-            delta = rewards[t] + gamma * next_value * next_non_terminal - values_arr[t]
-            last_gae = delta + gamma * gae_lambda * next_non_terminal * last_gae
+            if dones[t]:
+                # Episode boundary: nothing from the next episode flows back.
+                # A truncated step still has a future, worth V(s_{t+1}).
+                boot = trunc_values.get(t)
+                delta = rewards[t] + (gamma * float(boot) if boot is not None else 0.0) - values_arr[t]
+                last_gae = delta
+            else:
+                is_last_step_for_env = (pos == 0)
+                next_value = env_last_value if is_last_step_for_env else values_arr[t + n_envs]
+                delta = rewards[t] + gamma * next_value - values_arr[t]
+                last_gae = delta + gamma * gae_lambda * last_gae
             advantages[t] = last_gae
 
     returns = advantages + values_arr

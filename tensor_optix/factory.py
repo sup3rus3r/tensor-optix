@@ -1039,6 +1039,10 @@ def _make_neuroevo_feature_extractor(
                 )
             # SAC is off-policy and never bootstraps from final_obs; running
             # the graph on it would only advance the recurrent state.
+            # For the same reason truncation_obs is not carried over: the
+            # features of the observation at a time-limit cutoff depend on the
+            # graph state right after that step, which no longer exists here.
+            # Such steps keep the terminal treatment (see truncation_successors).
             final = None
             ep = _ED(
                 observations=aug,

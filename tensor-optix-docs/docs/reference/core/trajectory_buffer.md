@@ -10,14 +10,24 @@ def compute_gae(
     gamma: float = 0.99,
     gae_lambda: float = 0.95,
     last_value: float = 0.0,
+    n_envs: int = 1,
+    truncation_values: Optional[Mapping[int, float]] = None,
 ) -> tuple:
     """
     Generalized Advantage Estimation (GAE-λ) over a flat rollout buffer.
 
     Handles episode boundaries within the buffer correctly: when dones[t] is True,
-    the next-state bootstrap and future-advantage propagation are both zeroed out
-    via the next_non_terminal mask. This means a single window can contain multiple
-    episode fragments without needing separate per-episode buffers.
+    advantage propagation from the next episode is cut, and the next-state
+    bootstrap is zeroed unless truncation_values supplies V of the state reached
+    at step t (a time-limit cutoff, not a true ending). This means a single window
+    can contain multiple episode fragments without needing separate per-episode
+    buffers.
+
+    truncation_values: {t: V(s_{t+1})} for steps t that ended by truncation, from
+        resolve_truncation_values(). At such a step the TD error is
+        r_t + gamma * V(s_{t+1}) - V(s_t); the advantage still does not
+        propagate across the boundary. None (default) treats every done step
+        as terminal.
 
     last_value: V(s_T) - critic estimate of the state immediately after the window.
         Pass 0.0 (default) when the window ended at a terminal state.
@@ -34,11 +44,26 @@ def compute_gae(
         gamma:      discount factor
         gae_lambda: GAE smoothing parameter (0 = TD(0), 1 = Monte Carlo)
         last_value: V(s_T) bootstrap for the post-window state (0.0 if terminal)
+        n_envs:     number of interleaved parallel environments (default 1)
 
     Returns:
         advantages: np.ndarray shape [T], GAE-λ advantages
         returns:    np.ndarray shape [T], advantages + values (TD-λ targets for critic)
     """
+```
+
+## truncation_successors / resolve_truncation_values
+
+```python
+def truncation_successors(episode_data) -> Dict[int, Any]:
+    """{t: observation after step t} for every step that ended by truncation
+    (truncated and not terminated) whose post-cutoff observation the pipeline
+    recorded in EpisodeData.truncation_obs. A truncated step without one is
+    treated as terminal by the learners; this is logged once per process."""
+
+def resolve_truncation_values(episode_data, critic_fn) -> Dict[int, float]:
+    """{t: critic_fn(observation after step t)} for those steps; pass it to
+    compute_gae(truncation_values=...)."""
 ```
 
 ## make_minibatches

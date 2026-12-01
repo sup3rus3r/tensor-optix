@@ -91,6 +91,7 @@ class AECMultiAgentPipeline:
                 aid: {
                     "observations": [], "actions": [], "rewards": [],
                     "terminated": [], "truncated": [], "infos": [],
+                    "truncation_obs": {},
                 }
                 for aid in self._env.possible_agents
             }
@@ -133,6 +134,12 @@ class AECMultiAgentPipeline:
                         per_seat[aid]["terminated"][prev_idx] = True
                     if truncation:
                         per_seat[aid]["truncated"][prev_idx] = True
+                        if not termination:
+                            # Cut by a time limit: the observation now is the
+                            # state that step reached; keep it for bootstrapping.
+                            per_seat[aid]["truncation_obs"][prev_idx] = self._encode(
+                                aid, raw_observation
+                            )
 
                 if termination or truncation:
                     # PettingZoo requires action=None for a terminal/
@@ -182,6 +189,7 @@ class AECMultiAgentPipeline:
                         ),
                     },
                     final_obs=None if last_done else None,
+                    truncation_obs=data["truncation_obs"] or None,
                     # AEC has no per-seat "next observation immediately
                     # after the window" the way Parallel's step() return
                     # does -- a seat's next own observation only arrives

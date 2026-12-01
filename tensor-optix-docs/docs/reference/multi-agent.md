@@ -80,6 +80,7 @@ class AECMultiAgentPipeline:
 
 - `rewards[k]` is the outcome of `actions[k]`.
 - A seat's last acted step of an episode carries the terminal reward with `terminated` (or `truncated`) set, so `dones` marks real episode boundaries for GAE / n-step returns.
+- When that step was cut by a time limit (`truncated` without `terminated`), the seat's observation on its final turn is stored in `EpisodeData.truncation_obs` for that step, so learners bootstrap its future value. The Parallel pipeline stores the observation `step()` returns for the truncated seat.
 - No un-acted-on step is ever appended, so agents' `act()`-populated rollout caches stay in sync with `rewards`.
 
 **Known limitation.** The outcome of a seat's *last* action in a window only arrives on its next turn, which belongs to the next window. That one reward per seat per window boundary is not credited (the step keeps reward `0.0` and no done flag). `final_obs` is `None` for AEC windows - there is no per-seat post-window observation to bootstrap from.

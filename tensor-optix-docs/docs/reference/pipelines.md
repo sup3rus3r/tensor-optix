@@ -27,6 +27,13 @@ class BatchPipeline(BasePipeline):
                         the window ended at a terminal state. On-policy agents
                         use this to bootstrap V(s_T) correctly when the window
                         ends mid-episode.
+        truncation_obs: {step index: observation returned by that step} for every
+                        step that ended by truncation (a time limit). The env is
+                        reset right after, so learners bootstrap the future value
+                        of a cut-off episode from this instead of zeroing it.
+
+    Old gym envs (reset -> obs, step -> (obs, reward, done, info)) are accepted;
+    done with info["TimeLimit.truncated"] is reported as truncated.
 
     Warning - gym.Env method name collision:
         gymnasium's env wrapper exposes close(), step(), reset(), render(), and
@@ -146,6 +153,7 @@ Window layout and how the rest of the library consumes it:
 
 - **Layout.** Flat arrays are interleaved as `[t * n_envs + env]`. `EpisodeData.metadata["n_envs"]` records the env count and `EpisodeData.final_obs` is a **list** with one entry per env (the observation after that env's last step, `None` if that step ended an episode).
 - **Autoreset.** Vector envs are created with `autoreset_mode=SAME_STEP` (Gymnasium >= 1.1), so the observation returned by a terminal step is already the first observation of the next episode. Gymnasium's default `NEXT_STEP` mode would instead insert one action-ignored, zero-reward "reset" transition after every episode into the training data. On Gymnasium 1.0.x (no `AutoresetMode`) the library falls back to the vector env's default.
+- **Time-limit cutoffs.** `EpisodeData.truncation_obs` maps the flat index of every truncated step to the observation that env reached, read from `info["final_obs"]` (`SAME_STEP`) or from the returned observation (`NEXT_STEP`, Gymnasium 1.0.x).
 - **On-policy agents** (PPO family) pass `n_envs` to `compute_gae()`, which runs the recurrence per env and bootstraps each env from its own `final_obs`.
 - **Off-policy agents** (DQN, Rainbow, SAC, TD3 - Torch and TF) pair each step with the next step *of the same env* when filling the replay buffer, and flush n-step accumulation per env.
 - **Evaluators** (`TorchEvaluator` / `TFEvaluator`) and the composite-score breadth signal split episodes per env.

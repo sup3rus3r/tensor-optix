@@ -6,6 +6,7 @@ from typing import Any, Generator, Optional
 from tensor_optix.core.base_pipeline import BasePipeline, EpisodeBoundaryFn
 from tensor_optix.core.types import EpisodeData
 from tensor_optix.core.reward_shape import EPISODE_RETURNS_KEY, EpisodeReturnTracker
+from tensor_optix.core.step_api import normalize_reset, normalize_step
 
 
 class BatchPipeline(BasePipeline):
@@ -25,6 +26,8 @@ class BatchPipeline(BasePipeline):
     Uses Gymnasium API:
         env.reset() -> (obs, info)
         env.step(action) -> (obs, reward, terminated, truncated, info)
+    Old gym envs (reset -> obs, step -> (obs, reward, done, info)) are accepted;
+    done with info["TimeLimit.truncated"] is reported as truncated.
 
     EpisodeData fields populated by this pipeline:
         episode_starts: list of step indices where a new episode begins within
@@ -34,6 +37,10 @@ class BatchPipeline(BasePipeline):
                         the window ended at a terminal state. On-policy agents
                         (TFPPOAgent, TorchPPOAgent) use this to bootstrap V(s_T)
                         correctly when the window ends mid-episode.
+        truncation_obs: {step index: observation returned by that step} for every
+                        step that ended by truncation (a time limit). The env is
+                        reset right after, so learners bootstrap the future value
+                        of a cut-off episode from this instead of zeroing it.
 
     Warning — gym.Env method name collision:
         gymnasium wraps env instances in a VectorEnv (or similar) that exposes
@@ -74,7 +81,7 @@ class BatchPipeline(BasePipeline):
     def episodes(self) -> Generator[EpisodeData, None, None]:
         while True:
             if self._needs_reset:
-                self._obs, _ = self._env.reset()
+                self._obs, _ = normalize_reset(self._env.reset())
                 self._needs_reset = False
 
             observations = []
@@ -83,6 +90,7 @@ class BatchPipeline(BasePipeline):
             terminated_flags = []
             truncated_flags = []
             infos = []
+            truncation_obs = {}
             episode_start_indices = [0]
 
             for step_idx in range(self._window_size):
@@ -92,7 +100,7 @@ class BatchPipeline(BasePipeline):
                 actions.append(action)
 
                 try:
-                    next_obs, reward, terminated, truncated, info = self._env.step(action)
+                    next_obs, reward, terminated, truncated, info = normalize_step(self._env.step(action))
                 except Exception as e:
                     # Physics engines (e.g. Box2D in BipedalWalker) can raise
                     # AssertionErrors on degenerate states (zero-length lidar rays,
@@ -110,9 +118,13 @@ class BatchPipeline(BasePipeline):
                 truncated_flags.append(bool(truncated))
                 infos.append(info)
 
+                if truncated and not terminated:
+                    # Cut by a time limit: the episode had a future. Keep the
+                    # state it reached; the reset below discards it.
+                    truncation_obs[step_idx] = next_obs
                 if terminated or truncated:
                     # Env done mid-window — reset and continue filling the window
-                    self._obs, _ = self._env.reset()
+                    self._obs, _ = normalize_reset(self._env.reset())
                     # Recurrent agents carry hidden state between act() calls;
                     # it must not leak from the finished episode into the next.
                     reset_hidden = getattr(self._agent, "reset_hidden", None)
@@ -139,6 +151,7 @@ class BatchPipeline(BasePipeline):
                 episode_id=self._window_counter,
                 episode_starts=episode_start_indices,
                 final_obs=None if last_done else self._obs,
+                truncation_obs=truncation_obs or None,
                 metadata={EPISODE_RETURNS_KEY: episode_returns},
             )
             self._window_counter += 1

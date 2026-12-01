@@ -3,7 +3,9 @@ import numpy as np
 import tensorflow as tf
 from tensor_optix.core.base_agent import BaseAgent
 from tensor_optix.core.types import EpisodeData, HyperparamSet
-from tensor_optix.core.trajectory_buffer import compute_gae, make_minibatches, resolve_gae_bootstrap
+from tensor_optix.core.trajectory_buffer import (
+    compute_gae, make_minibatches, resolve_gae_bootstrap, resolve_truncation_values,
+)
 from tensor_optix.core.obs_utils import to_batch_numpy, to_tf_batch, already_batched_to_tf
 
 
@@ -162,8 +164,13 @@ class TFPPOAgent(BaseAgent):
             return float(tf.squeeze(self._critic(obs_t, training=False)).numpy())
 
         last_value, n_envs = resolve_gae_bootstrap(episode_data, _critic_value)
+        # Steps cut by a time limit still have a future: V(state at the cutoff).
+        trunc_values = resolve_truncation_values(episode_data, _critic_value)
 
-        advantages, returns = compute_gae(rewards, values_arr, dones, gamma, gae_lambda, last_value, n_envs=n_envs)
+        advantages, returns = compute_gae(
+            rewards, values_arr, dones, gamma, gae_lambda, last_value,
+            n_envs=n_envs, truncation_values=trunc_values,
+        )
 
         # Normalize advantages across the rollout
         if T > 1:

@@ -21,6 +21,8 @@ from typing import Tuple
 
 import numpy as np
 
+from tensor_optix.core.trajectory_buffer import truncation_successors
+
 
 def episode_n_envs(episode_data) -> int:
     """Number of interleaved parallel envs in a window (1 for single-env pipelines).
@@ -53,10 +55,15 @@ def window_transitions(episode_data):
     Every transition of a rollout window, including each env's last step.
 
     Returns (observations, pair_lists): `observations` is the window's
-    observations with each env's post-window observation appended, and
+    observations with the extra successor observations appended, and
     pair_lists[env] is that env's list of (t, t_next) index pairs into it.
 
-    An env's last step is paired with:
+    A step that ended by truncation (a time limit) is paired with the
+    observation the env returned at the cutoff (EpisodeData.truncation_obs),
+    never with the next episode's first observation, so its future value can
+    be bootstrapped (see window_transition_flags).
+
+    An env's last step is otherwise paired with:
       * itself, when it was terminal: the done flag masks the bootstrap, so
         the next observation is never used, but the reward is kept;
       * the window's final_obs for that env, when the window ended mid-episode;
@@ -69,6 +76,7 @@ def window_transitions(episode_data):
     T = len(episode_data.rewards)
     n_envs = episode_n_envs(episode_data)
     dones = episode_data.dones
+    successors = truncation_successors(episode_data)
     final = getattr(episode_data, "final_obs", None)
     per_env = "n_envs" in (getattr(episode_data, "metadata", None) or {})
     if per_env and isinstance(final, (list, tuple)) and len(final) == n_envs:
@@ -78,18 +86,45 @@ def window_transitions(episode_data):
     else:
         finals = [None] * n_envs
 
+    def _successor(t):
+        observations.append(successors[t])
+        return len(observations) - 1
+
     pair_lists = []
     for env_i, pairs in enumerate(window_transition_pairs(T, n_envs)):
-        pairs = list(pairs)
+        pairs = [(t, _successor(t)) if t in successors else (t, t_next) for t, t_next in pairs]
         if env_i < T:
             last = env_i + n_envs * ((T - 1 - env_i) // n_envs)
-            if dones[last]:
+            if last in successors:
+                pairs.append((last, _successor(last)))
+            elif dones[last]:
                 pairs.append((last, last))
             elif finals[env_i] is not None:
                 observations.append(finals[env_i])
                 pairs.append((last, len(observations) - 1))
         pair_lists.append(pairs)
     return observations, pair_lists
+
+
+def window_transition_flags(episode_data):
+    """
+    Per-step flags for pushing a window's transitions into a replay buffer.
+
+    Returns (done, episode_end), both length T:
+      * done[t]: 1.0 when the future value after step t is zero -- the step
+        terminated, or it was truncated but the pipeline recorded no
+        post-cutoff observation. Use it in the TD target (1 - done).
+      * episode_end[t]: True when the episode ended at step t for any reason.
+        Use it to stop n-step accumulation (push(..., episode_end=...)).
+
+    A step truncated by a time limit has done 0.0 and episode_end True: its
+    target bootstraps from the observation at the cutoff, which
+    window_transitions() pairs it with.
+    """
+    successors = truncation_successors(episode_data)
+    episode_end = list(episode_data.dones)
+    done = [float(end and t not in successors) for t, end in enumerate(episode_end)]
+    return done, episode_end
 
 
 def _as_obs(obs):
@@ -261,9 +296,23 @@ class PrioritizedReplayBuffer:
         w = tree._write
         return tree._data[w:] + tree._data[:w]
 
-    def push(self, obs, action, reward, next_obs, done) -> None:
+    def push(self, obs, action, reward, next_obs, done, episode_end=None) -> None:
+        """
+        Store one transition.
+
+        done:        1.0 when the future value after this step is zero (a true
+                     termination). Enters the TD target as (1 - done).
+        episode_end: True when the episode ended at this step for any reason,
+                     including a time-limit truncation (done 0.0, next_obs the
+                     observation at the cutoff). Flushes n-step accumulation so
+                     no n-step return crosses into the next episode; each
+                     flushed return of k < n steps bootstraps with
+                     gamma**k * V(next_obs). Defaults to bool(done).
+        """
         obs      = _as_obs(obs)
         next_obs = _as_obs(next_obs)
+        if episode_end is None:
+            episode_end = bool(done)
 
         if self._n_step == 1:
             # Fast path: commit immediately, no accumulation
@@ -272,7 +321,7 @@ class PrioritizedReplayBuffer:
             self._n_buf.append((obs, action, float(reward), next_obs, float(done)))
             while len(self._n_buf) >= self._n_step:
                 self._commit_n_step()
-            if done:
+            if episode_end or done:
                 while self._n_buf:
                     self._commit_n_step()
 

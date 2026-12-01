@@ -24,7 +24,7 @@ from torch.distributions import Categorical, Normal
 
 from tensor_optix.core.base_agent import BaseAgent
 from tensor_optix.core.types import EpisodeData, HyperparamSet
-from tensor_optix.core.trajectory_buffer import compute_gae
+from tensor_optix.core.trajectory_buffer import compute_gae, truncation_successors
 from tensor_optix.core.device import get_device
 
 from ..graph.neuron_graph import NeuronGraph
@@ -163,6 +163,7 @@ class GraphAgent(BaseAgent):
             gamma=hp["gamma"],
             gae_lambda=hp["gae_lambda"],
             last_value=self._bootstrap_value(episode_data),
+            truncation_values=self._truncation_values(episode_data),
         )
         adv_t = torch.tensor(advantages, dtype=torch.float32, device=self.device)
         ret_t = torch.tensor(returns, dtype=torch.float32, device=self.device)
@@ -397,6 +398,27 @@ class GraphAgent(BaseAgent):
                 return 0.0
             return float(self._batch_values(obs)[0].item())
 
+    def _successor_tensor(self, obs) -> Optional[torch.Tensor]:
+        """[1, n_in] tensor for an observation after a time-limit cutoff, cut
+        to the graph's inputs the way _batch_forward cuts the window; None
+        when it has fewer dimensions than the graph has inputs."""
+        n_in = len(self.graph.input_ids)
+        f = self._to_tensor(obs).reshape(1, -1)
+        if f.shape[1] < n_in:
+            return None
+        return f[:, :n_in]
+
+    def _truncation_values(self, episode_data: EpisodeData) -> dict:
+        """{t: V(observation at the cutoff)} for steps that ended by a time
+        limit (feed-forward graph: act() starts every step from a zero state)."""
+        values = {}
+        with torch.no_grad():
+            for t, succ in truncation_successors(episode_data).items():
+                f = self._successor_tensor(succ)
+                if f is not None:
+                    values[t] = float(self._batch_values(f)[0].item())
+        return values
+
     def _batch_values(self, obs_batch: torch.Tensor) -> torch.Tensor:
         out = self._batch_forward(obs_batch)
         return out[:, -1]  # last output neuron = value
@@ -559,12 +581,13 @@ class RecurrentGraphAgent(GraphAgent):
         self._reset_flags = self._reset_flags[T:]
         self._window_start = state_after if self._reset_flags else None
 
-    def _replay(self, obs_t, flags, start, begin, end, chunk_len, chunk_starts=None):
+    def _replay(self, obs_t, flags, start, begin, end, chunk_len, chunk_starts=None, capture=None):
         """Run steps [begin, end) of the window through forward_batch, starting
         from `start`, zeroing the state wherever flags says act() did, and
         detaching it every chunk_len steps. Returns (outputs [end-begin, n_out],
         state after the last step). Records the state at every chunk start in
-        chunk_starts when given."""
+        chunk_starts when given, and the state right after each step listed
+        in `capture` (a dict whose keys are step indices) into that dict."""
         state = start
         outs = []
         for t in range(begin, end):
@@ -575,6 +598,8 @@ class RecurrentGraphAgent(GraphAgent):
             if chunk_starts is not None and (t - begin) % chunk_len == 0:
                 chunk_starts.append(None if state is None else state.detach())
             out, state = self.graph.forward_batch(obs_t[t:t + 1], state)
+            if capture is not None and t in capture:
+                capture[t] = state
             outs.append(out[0])
         return torch.stack(outs), state
 
@@ -602,8 +627,19 @@ class RecurrentGraphAgent(GraphAgent):
         # gives the behaviour policy's log-probs and values, and the state
         # each training chunk has to start from.
         chunk_starts: list = []
+        # Steps cut by a time limit: V(observation at the cutoff) continues
+        # from the state the episode had reached, captured during the replay.
+        successors = {t: o for t, o in truncation_successors(episode_data).items() if t < T}
+        states_after = dict.fromkeys(successors)
         with torch.no_grad():
-            out_old, state_T = self._replay(obs_t, flags, start, 0, T, chunk_len, chunk_starts)
+            out_old, state_T = self._replay(obs_t, flags, start, 0, T, chunk_len, chunk_starts,
+                                            capture=states_after)
+            trunc_values = {}
+            for t, succ in successors.items():
+                f = self._successor_tensor(succ)
+                if f is not None:
+                    out_s, _ = self.graph.forward_batch(f, states_after[t])
+                    trunc_values[t] = float(out_s[0, -1].item())
             old_lp_eval, _, values = self._evaluate_actions(out_old, act_t)
             last_value = 0.0
             final_obs = getattr(episode_data, "final_obs", None)
@@ -630,6 +666,7 @@ class RecurrentGraphAgent(GraphAgent):
             gamma=hp["gamma"],
             gae_lambda=hp["gae_lambda"],
             last_value=last_value,
+            truncation_values=trunc_values,
         )
         adv_t = torch.tensor(advantages, dtype=torch.float32, device=self.device)
         ret_t = torch.tensor(returns, dtype=torch.float32, device=self.device)

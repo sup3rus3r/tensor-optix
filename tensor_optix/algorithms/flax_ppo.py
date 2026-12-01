@@ -38,7 +38,9 @@ import numpy as np
 
 from tensor_optix.core.base_agent import BaseAgent
 from tensor_optix.core.types import EpisodeData, HyperparamSet
-from tensor_optix.core.trajectory_buffer import compute_gae, make_minibatches, resolve_gae_bootstrap
+from tensor_optix.core.trajectory_buffer import (
+    compute_gae, make_minibatches, resolve_gae_bootstrap, resolve_truncation_values,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -200,9 +202,12 @@ class FlaxPPOAgent(BaseAgent):
             return float(self._model.critic(obs_final)[0])
 
         last_value, n_envs = resolve_gae_bootstrap(episode_data, _critic_value)
+        # Steps cut by a time limit still have a future: V(state at the cutoff).
+        trunc_values = resolve_truncation_values(episode_data, _critic_value)
 
         advantages, returns = compute_gae(
-            rewards, val_arr, dones, gamma, gae_lambda, last_value, n_envs=n_envs
+            rewards, val_arr, dones, gamma, gae_lambda, last_value, n_envs=n_envs,
+            truncation_values=trunc_values,
         )
         if T > 1:
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)

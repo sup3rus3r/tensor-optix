@@ -79,7 +79,7 @@ import numpy as np
 
 from tensor_optix.core.base_agent import BaseAgent
 from tensor_optix.core.types import EpisodeData, HyperparamSet
-from tensor_optix.core.trajectory_buffer import compute_gae
+from tensor_optix.core.trajectory_buffer import compute_gae, truncation_successors
 
 
 class TorchRecurrentPPOAgent(BaseAgent):
@@ -237,10 +237,30 @@ class TorchRecurrentPPOAgent(BaseAgent):
                 out, _ = self._rnn(fo, self._h)
                 last_value = float(self._critic_head(out.squeeze(0)).squeeze().item())
 
+        # Steps cut by a time limit still have a future. V(s_{t+1}) must see
+        # the episode's memory, so it is evaluated from the hidden state that
+        # entered step t (cached by act()), stepped through o_t and then the
+        # observation at the cutoff -- the pipeline has already reset the
+        # live hidden state for the next episode by now.
+        trunc_values = {}
+        for t, succ in truncation_successors(episode_data).items():
+            if t >= T:
+                continue
+            with torch.no_grad():
+                seq = torch.as_tensor(
+                    np.stack([np.atleast_1d(obs_arr[t]), np.atleast_1d(np.squeeze(succ))]).astype(np.float32),
+                    dtype=torch.float32,
+                ).unsqueeze(0).to(self._device)                  # [1, 2, obs_dim]
+                out, _ = self._rnn(seq, self._numpy_to_hidden(hidden_arr[t]))
+                trunc_values[t] = float(self._critic_head(out[:, 1]).squeeze().item())
+
         self._h = None   # reset for next episode
 
         # GAE advantage estimation
-        advantages, returns = compute_gae(rewards, val_arr, dones, gamma, gae_lambda, last_value)
+        advantages, returns = compute_gae(
+            rewards, val_arr, dones, gamma, gae_lambda, last_value,
+            truncation_values=trunc_values,
+        )
         if T > 1:
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
 

@@ -45,10 +45,21 @@ class EpisodeData:
     # Shape: List[T] of (h, c) for LSTM, or List[T] of h for GRU.
     # Each h / c has shape [num_layers, hidden_size] (batch dim squeezed).
     # None for non-recurrent agents — existing agents are unaffected.
+    truncation_obs: Optional[Dict[int, Any]] = None
+    # Observation returned by every step that ended by truncation (a time
+    # limit) rather than termination, keyed by the step's index in the window.
+    # The pipeline resets the env right after such a step, so this is the only
+    # record of the state at the cutoff. Learners bootstrap the future value
+    # from it: an episode cut by a time limit has a future, a terminated one
+    # does not. Indices of steps with terminated=True are never present.
 
     @property
     def dones(self) -> List[bool]:
-        """Convenience: True when episode ended for any reason."""
+        """Convenience: True when episode ended for any reason.
+
+        Use it for episode boundaries (resetting traces, hidden states, return
+        accumulators). Do not use it to zero the future value: a truncated step
+        has one (see truncation_obs)."""
         return [t or tr for t, tr in zip(self.terminated, self.truncated)]
 
     @property

@@ -86,7 +86,9 @@ import numpy as np
 
 from tensor_optix.core.base_agent import BaseAgent
 from tensor_optix.core.types import EpisodeData, HyperparamSet
-from tensor_optix.core.replay_buffer import PrioritizedReplayBuffer, window_transitions
+from tensor_optix.core.replay_buffer import (
+    PrioritizedReplayBuffer, window_transition_flags, window_transitions,
+)
 from tensor_optix.core.obs_utils import to_torch_batch, already_batched_to_torch
 
 
@@ -202,7 +204,7 @@ class TorchTD3Agent(BaseAgent):
         obs_arr  = self._encode(obs_batched).cpu().numpy()
         act_arr  = np.array(episode_data.actions,      dtype=np.float32)
         rew_arr  = episode_data.rewards
-        done_arr = episode_data.dones
+        done_arr, end_arr = window_transition_flags(episode_data)
         T = len(rew_arr)
 
         # Pair each step with the NEXT step of the same environment. With a
@@ -212,7 +214,7 @@ class TorchTD3Agent(BaseAgent):
             for t, t_next in env_pairs:
                 self._buffer.push(
                     obs_arr[t], act_arr[t], float(rew_arr[t]),
-                    obs_arr[t_next], float(done_arr[t]),
+                    obs_arr[t_next], float(done_arr[t]), episode_end=end_arr[t],
                 )
             self._buffer.flush_episode()
 

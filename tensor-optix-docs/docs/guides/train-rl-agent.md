@@ -32,6 +32,8 @@ pipeline = VectorBatchPipeline(
 
 `BatchPipeline` does **not** reset the environment per window - it steps continuously and resets automatically only on `terminated`/`truncated`. `window_size` is the unit of training, not an environment episode. See [Pipelines](../reference/pipelines.md) for the full reference, including the `gym.Env` method-name collision warning (don't name an env attribute `close`, `step`, `reset`, `render`, or `seed`).
 
+A time limit (`truncated`) is not treated as the end of the task: the pipeline keeps the observation at the cutoff and the built-in agents bootstrap the future value from it, zeroing it only on `terminated` (exceptions are listed under [Algorithms](../reference/algorithms.md#notable-implementation-details)). Environments that end only by a time limit (Pendulum, MuJoCo locomotion, anything with `max_episode_steps`) therefore keep correct value targets near the limit instead of learning that value collapses there.
+
 `optimal_window_size(env, algorithm)` computes the formula `Optimizer` uses internally: `clip(k * mean_episode_steps, 512, 8192)`, with `k=4.0` for on-policy (PPO) and `k=1.0` for off-policy (SAC/TD3/DQN).
 
 ```python

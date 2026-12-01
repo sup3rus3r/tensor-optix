@@ -57,6 +57,12 @@ class VectorBatchPipeline(BasePipeline):
     recurrence at each env's own stride instead of treating neighbouring
     entries from different envs as consecutive timesteps of one trajectory.
 
+    Time-limit cutoffs: EpisodeData.truncation_obs maps the flat index of every
+    step that ended by truncation to the observation that env reached, read
+    from info["final_obs"] (same-step autoreset, gymnasium >= 1.1) or from the
+    step's returned observation (next-step autoreset, gymnasium 1.0). Learners
+    bootstrap the future value of a cut-off episode from it.
+
     Warning — gym.Env method name collision:
         gymnasium's VectorEnv wrapper exposes close(), step(), reset(),
         render(), and seed() as its own methods. If your env class defines
@@ -78,6 +84,7 @@ class VectorBatchPipeline(BasePipeline):
         self._window_size = window_size
         self._async_envs  = async_envs
         self._vec_env     = None
+        self._same_step_autoreset = True
         self._window_counter = 0
         self._return_tracker = EpisodeReturnTracker(self._n_envs)
 
@@ -120,6 +127,10 @@ class VectorBatchPipeline(BasePipeline):
         autoreset_mode = getattr(gym.vector, "AutoresetMode", None)
         if autoreset_mode is not None:
             kwargs["autoreset_mode"] = autoreset_mode.SAME_STEP
+        # SAME_STEP: a truncated env's final observation is in info["final_obs"]
+        # and next_obs is already the reset one. NEXT_STEP (gymnasium 1.0):
+        # next_obs is the final observation itself.
+        self._same_step_autoreset = autoreset_mode is not None
         if self._async_envs:
             self._vec_env = gym.vector.AsyncVectorEnv(self._env_fns, **kwargs)
         else:
@@ -142,6 +153,7 @@ class VectorBatchPipeline(BasePipeline):
             all_terminated = []
             all_truncated  = []
             all_infos     = []
+            truncation_obs = {}
 
             for _ in range(self._window_size):
                 # Collect one action per env using the agent's act()
@@ -151,6 +163,7 @@ class VectorBatchPipeline(BasePipeline):
 
                 next_obs_vec, reward_vec, term_vec, trunc_vec, info_vec = \
                     self._vec_env.step(step_actions)
+                final_obs_info, final_mask = _final_observations(info_vec)
 
                 for i in range(self._n_envs):
                     all_obs.append(obs_vec[i])
@@ -160,6 +173,11 @@ class VectorBatchPipeline(BasePipeline):
                     all_truncated.append(bool(trunc_vec[i]))
                     all_infos.append(info_vec[i] if isinstance(info_vec, (list, tuple))
                                      else {})
+                    if trunc_vec[i] and not term_vec[i]:
+                        if final_mask is not None and bool(final_mask[i]):
+                            truncation_obs[len(all_obs) - 1] = final_obs_info[i]
+                        elif not self._same_step_autoreset:
+                            truncation_obs[len(all_obs) - 1] = next_obs_vec[i]
 
                 obs_vec = next_obs_vec
 
@@ -182,6 +200,7 @@ class VectorBatchPipeline(BasePipeline):
                 infos=all_infos,
                 episode_id=self._window_counter,
                 final_obs=final_obs_vec,
+                truncation_obs=truncation_obs or None,
                 metadata={
                     "n_envs": self._n_envs,
                     # Full per-env returns of episodes that finished this window.
@@ -211,3 +230,15 @@ class VectorBatchPipeline(BasePipeline):
         TrialOrchestrator convert a trial_steps budget into a window count,
         same contract as BatchPipeline.steps_per_episode."""
         return self._window_size * self._n_envs
+
+
+def _final_observations(info):
+    """(final observations, mask) from a vector env's step info, or
+    (None, None) when no env finished on this step. gymnasium >= 1.1 uses
+    "final_obs" / "_final_obs"; older releases "final_observation"."""
+    if not isinstance(info, dict):
+        return None, None
+    for key in ("final_obs", "final_observation"):
+        if key in info and ("_" + key) in info:
+            return info[key], info["_" + key]
+    return None, None

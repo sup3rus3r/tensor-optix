@@ -24,12 +24,16 @@ Policy-gradient advantage:
     A_t   = ρ̄_t · (r_t + γ · v_{t+1} · (1 − done_t) − V(s_t))
 
 Setting ρ̄ = c̄ = 1 and μ = θ (on-policy) recovers standard GAE with λ = c̄.
+
+A step cut by a time limit (truncated, not terminated) ends the episode -- the
+trace does not cross it -- but its future is not zero: with truncation_values
+it bootstraps from V of the state reached at the cutoff, both in δ_t and in A_t.
 """
 
 from __future__ import annotations
 
 import numpy as np
-from typing import Tuple
+from typing import Optional, Tuple
 
 
 def compute_vtrace_targets(
@@ -41,6 +45,7 @@ def compute_vtrace_targets(
     gamma: float = 0.99,
     rho_bar: float = 1.0,
     c_bar: float = 1.0,
+    truncation_values: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Compute V-trace targets and policy-gradient advantages.
@@ -58,6 +63,11 @@ def compute_vtrace_targets(
     gamma                float        discount factor
     rho_bar              float        IS weight clip ρ̄ ≥ 1 (paper default 1.0)
     c_bar                float        trace coefficient clip c̄ ≤ ρ̄ (default 1.0)
+    truncation_values    shape [T]    optional; V(s_{t+1}) for steps whose episode
+                                      was cut by a time limit at t, NaN elsewhere.
+                                      Those steps keep dones[t] True (the trace
+                                      stops) but bootstrap from this value
+                                      instead of zero.
 
     Returns
     -------
@@ -69,6 +79,12 @@ def compute_vtrace_targets(
         # Nothing to correct: no targets, no advantages.
         return np.zeros(0, dtype=np.float32), np.zeros(0, dtype=np.float32)
     not_done = 1.0 - dones.astype(np.float32)
+    # Bootstrap carried by steps that ended by truncation (0 for terminal ones).
+    cut_boot = np.zeros(T, dtype=np.float32)
+    if truncation_values is not None:
+        tv = np.asarray(truncation_values, dtype=np.float32)
+        has = (not_done == 0.0) & ~np.isnan(tv)
+        cut_boot[has] = tv[has]
 
     # IS ratios ρ_t = exp(log π_θ − log π_μ)
     # Clip log-ratio before exp to prevent overflow / underflow.
@@ -79,7 +95,7 @@ def compute_vtrace_targets(
 
     # TD errors: δ_t = ρ̄_t · (r_t + γ · V(s_{t+1}) · (1−done_t) − V(s_t))
     delta = rho_clipped * (
-        rewards + gamma * not_done * values[1:] - values[:-1]
+        rewards + gamma * (not_done * values[1:] + cut_boot) - values[:-1]
     )
 
     # Backward recursion for V-trace targets.
@@ -98,7 +114,7 @@ def compute_vtrace_targets(
     vs_next[:-1]   = vs[1:]
     vs_next[-1]    = values[T]
     advantages = rho_clipped * (
-        rewards + gamma * not_done * vs_next - values[:-1]
+        rewards + gamma * (not_done * vs_next + cut_boot) - values[:-1]
     )
 
     return vs.astype(np.float32), advantages.astype(np.float32)

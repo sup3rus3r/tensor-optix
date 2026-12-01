@@ -71,6 +71,7 @@ def compute_vtrace_targets(
     gamma: float,
     rho_bar: float = 1.0,
     c_bar: float = 1.0,
+    truncation_values=None, # shape [T]    V(s_{t+1}) at time-limit cutoffs, NaN elsewhere
 ):
     """
     Compute V-trace targets and policy-gradient advantages.
