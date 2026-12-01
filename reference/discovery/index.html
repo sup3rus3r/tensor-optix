@@ -105,6 +105,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#rlsolution">RLSolution</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="#expression-findings">Expression findings</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#ledger-records">Ledger records</a>
     </li>
     </ul>
@@ -331,6 +333,22 @@
 <td><code>store</code></td>
 <td><code>ExperimentStore</code> or ledger path; the run is recorded there</td>
 </tr>
+<tr>
+<td><code>expressions</code></td>
+<td><code>False</code> (default) / <code>True</code>: run Expression Discovery (datasets and environments)</td>
+</tr>
+<tr>
+<td><code>expression_effort</code></td>
+<td><code>"quick"</code>, <code>"default"</code>, <code>"thorough"</code> (search size; environments default to <code>"quick"</code>)</td>
+</tr>
+<tr>
+<td><code>units</code></td>
+<td><code>{column: unit}</code>; enables dimensional checks in expressions (never inferred)</td>
+</tr>
+<tr>
+<td><code>expression_null_replicates</code></td>
+<td>rerun the whole expression search on that many structure-aware null targets and report how often it confirms something</td>
+</tr>
 </tbody>
 </table>
 <h2 id="budget">Budget</h2>
@@ -489,7 +507,7 @@ Budget.default_for_rows(n_rows)     # ~60 s at 10k rows, growing with log size, 
 </tr>
 <tr>
 <td><code>features</code>, <code>scaling</code></td>
-<td>accepted feature families (specs) and per-column scalers the solution applies</td>
+<td>accepted feature families (specs, including <code>family="expression"</code> trees) and per-column scalers the solution applies</td>
 </tr>
 <tr>
 <td><code>cross_validate(data, target=None, *, groups=None, time=None, repeats=1, n_splits=None)</code></td>
@@ -506,7 +524,7 @@ Budget.default_for_rows(n_rows)     # ~60 s at 10k rows, growing with log size, 
 </tbody>
 </table>
 <h2 id="rlsolution">RLSolution</h2>
-<p><code>report.build()</code> on an environment report. <code>algorithm</code> (<code>PPO</code>, <code>DQN</code>, <code>SAC</code>, <code>TD3</code>, <code>RECURRENT_PPO</code>), <code>action_rescale</code>, <code>obs_normalize</code>, <code>rnd</code>, <code>applied</code>, <code>evidence_mismatch</code>.</p>
+<p><code>report.build()</code> on an environment report. <code>algorithm</code> (<code>PPO</code>, <code>DQN</code>, <code>SAC</code>, <code>TD3</code>, <code>RECURRENT_PPO</code>), <code>action_rescale</code>, <code>obs_normalize</code>, <code>rnd</code>, <code>obs_expressions</code> (accepted <code>rl.expression:*</code> findings, appended to the observation by <code>ExpressionObservation</code>), <code>applied</code>, <code>evidence_mismatch</code>.</p>
 <table>
 <thead>
 <tr>
@@ -534,8 +552,36 @@ Budget.default_for_rows(n_rows)     # ~60 s at 10k rows, growing with log size, 
 </tbody>
 </table>
 <p>Environment findings use the <code>env</code> category: <code>env.spaces</code>, <code>env.sparse_reward</code>, <code>env.reward_scale</code>, <code>env.obs_scale</code>, <code>env.action_rescale</code> (<code>wrap_action_rescale</code>, applied in trials), <code>env.unbounded_actions</code>, <code>env.determinism</code>, <code>env.partial_observability</code>; validated variants: <code>rl.obs_normalize</code> (<code>wrap_obs_normalize</code>), <code>rl.rnd</code> (<code>add_rnd</code>), <code>rl.recurrent</code> (<code>use_recurrent</code>).</p>
+<h2 id="expression-findings">Expression findings</h2>
+<table>
+<thead>
+<tr>
+<th>Id</th>
+<th>Meaning</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>features.expression:&lt;hash&gt;</code></td>
+<td>an expression confirmed on the sealed confirmation rows (datasets)</td>
+<td><code>add_feature_family</code> with <code>family="expression"</code>, the serialised tree, and <code>time</code> / <code>groups</code> for temporal expressions</td>
+</tr>
+<tr>
+<td><code>rl.expression:&lt;hash&gt;</code></td>
+<td>an observation-history expression confirmed on fresh RL seeds</td>
+<td><code>add_feature_family</code> with <code>family="expression"</code>, <code>domain="rl"</code>, trees and standardisation statistics</td>
+</tr>
+<tr>
+<td><code>limitation.expression_confirmation</code></td>
+<td>the stage did not run: <code>insufficient_confirmation_data</code></td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p><code>profile.sections["features"]["expressions"]</code> holds the data budget, search statistics, rung funnel, the best screened expressions and every finalist with its confirmation result and reason. The grammar lives in <code>tensor_optix.discovery.ml.expr</code> (<code>Node</code>, <code>Context</code>, <code>check</code>, <code>canonicalize</code>, <code>evaluate</code>), versioned by <code>EXPR_GRAMMAR_VERSION</code>.</p>
 <h2 id="ledger-records">Ledger records</h2>
-<p>With <code>store=</code>: a parent experiment (<code>algorithm="discovery"</code>, <code>task_env="discovery:&lt;fingerprint&gt;"</code>, <code>config["role"]="discovery"</code>), a child per trial (<code>algorithm="discovery_trial"</code>, <code>config={"role": "discovery_trial", "family": ..., "family_config": ...}</code>, CV mean and interval in <code>final_metrics</code>), and parent events <code>discovery.profile</code>, <code>discovery.finding</code>, <code>discovery.decision</code>, <code>discovery.recommendation</code>, <code>discovery.budget</code>. No ledger schema change; configs never use the keys the method selector reads as evidence (<code>sampler</code>, <code>op_name</code>, <code>is_baseline</code>).</p>
+<p>With <code>store=</code>: a parent experiment (<code>algorithm="discovery"</code>, <code>task_env="discovery:&lt;fingerprint&gt;"</code>, <code>config["role"]="discovery"</code>), a child per trial (<code>algorithm="discovery_trial"</code>, <code>config={"role": "discovery_trial", "family": ..., "family_config": ...}</code>, CV mean and interval in <code>final_metrics</code>), and parent events <code>discovery.profile</code>, <code>discovery.finding</code>, <code>discovery.decision</code>, <code>discovery.recommendation</code>, <code>discovery.budget</code>. Expression Discovery adds <code>discovery.expr_rung</code> (one per halving rung) and <code>discovery.expr_finalists</code> events. No ledger schema change; configs never use the keys the method selector reads as evidence (<code>sampler</code>, <code>op_name</code>, <code>is_baseline</code>).</p>
               
             </div>
           </div><footer>

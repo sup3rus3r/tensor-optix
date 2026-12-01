@@ -99,6 +99,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#feature-opportunities">Feature opportunities</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="#expression-discovery">Expression discovery</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#building-a-model-from-the-report">Building a model from the report</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#inputs">Inputs</a>
@@ -429,6 +431,23 @@ solution.fit(df, target=&quot;sales&quot;)
 solution.predict(new_rows)
 </code></pre>
 <p>Families that use past target values (<code>target_lags</code>, <code>volatility</code>) assume the target of earlier rows is known when you predict (one-step-ahead forecasting); pass that history with <code>predict(new_rows, target=history)</code>, with <code>NaN</code> for the rows to predict.</p>
+<h2 id="expression-discovery">Expression discovery</h2>
+<p>Feature opportunities test a fixed list of feature <em>families</em>. Expression discovery goes further: it searches for feature <em>expressions</em> nobody listed -- <code>log1p(x0) * x1</code>, <code>diff2(price)</code>, <code>rstd10(volume) / rmean20(volume)</code> -- built from a typed grammar, and keeps one only when it is confirmed on data the search never saw.</p>
+<pre><code class="language-python">report = discover(df, target=&quot;y&quot;, expressions=True)                      # opt-in
+report = discover(df, target=&quot;y&quot;, expressions=True, expression_effort=&quot;thorough&quot;,
+                  units={&quot;open&quot;: &quot;price&quot;, &quot;close&quot;: &quot;price&quot;, &quot;volume&quot;: &quot;shares&quot;})
+</code></pre>
+<p>How it works:</p>
+<ol>
+<li><strong>A sealed confirmation carve</strong> (20% of the development rows, cut with the detected structure -- the most recent rows, whole groups, or a stratified sample) is set aside <em>before</em> any search. The recommendation holdout is never touched. If the carve is too small the stage stops with <code>insufficient_confirmation_data</code> instead of reusing other data.</li>
+<li><strong>A typed grammar</strong>: arithmetic (<code>+ - * /</code>, <code>min</code>, <code>max</code>), signed <code>log1p</code> / <code>sqrt</code>, <code>tanh</code>, <code>square</code>, <code>abs</code>, and -- when the rows have a time order -- <code>lag</code>, <code>diff</code> and trailing <code>rmean</code> / <code>rstd</code> / <code>rmin</code> / <code>rmax</code> windows that read only earlier rows of the same series. There is no target leaf and no way to read the future, so leaky expressions cannot be built. Declared <code>units</code> make <code>price + shares</code> impossible.</li>
+<li><strong>Cheap screening</strong>: the recommended family's out-of-fold residuals on the search rows; each candidate is first projected onto the existing features (so only <em>new</em> information counts) and scored by rank correlation and a correlation ratio that catches thresholds and U-shapes.</li>
+<li><strong>Guided search</strong>: genetic programming seeded by what discovery already measured (time order, changing variance, non-linearity, interactions), with canonical forms and numerical fingerprints removing duplicates (<code>x + x</code> is <code>2 * x</code> is already <code>x</code>), a bandit over operator families, and a final pass that tries every simpler sub-expression of the best candidates.</li>
+<li><strong>Successive halving</strong>: screening, then paired refits on a few folds, then on all search folds -- with a per-family diversity quota and the simplest equivalent of each survivor brought into the last rung.</li>
+<li><strong>One-time confirmation</strong> on the sealed rows: paired test vs the model without the expression, Holm across finalists, gain above the practical threshold, positive in at least 3 of 4 confirmation blocks; look-alikes are grouped (the simplest equivalent represents them) and every further expression must still help the model that already has the stronger ones.</li>
+</ol>
+<p>Confirmed expressions become <code>features.expression:&lt;hash&gt;</code> findings (advisory, never applied by default); accepted ones are computed by <code>build()</code> at fit and predict time. Each finalist that is not confirmed states why (not above the threshold, not significant after correction, unstable across blocks, or adding nothing beyond a stronger expression). A confirmed expression is a predictive transformation, not a claim about how the data were generated.</p>
+<p>For environments, <code>discover(env, expressions=True)</code> screens expressions over the observation history of each episode against what a value baseline leaves unexplained of the returns-to-go, then confirms finalists by training the recommended algorithm with and without the expression appended to the observation, on fresh seeds never used before (<code>rl.expression:&lt;hash&gt;</code> findings; <code>RLSolution</code> appends accepted expressions through a wrapper).</p>
 <h2 id="building-a-model-from-the-report">Building a model from the report</h2>
 <pre><code class="language-python">solution = report.build()          # applies ACCEPTED findings only
 solution.fit(df, target=&quot;churned&quot;)

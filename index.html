@@ -48,6 +48,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#algorithms-included">Algorithms included</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="#discovery">Discovery</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#learning-to-learn-engine">Learning-to-Learn Engine</a>
     </li>
     </ul>
@@ -285,6 +287,15 @@
 </tbody>
 </table>
 <p>Bring your own algorithm by implementing <code>BaseAgent</code> - see <a href="guides/custom-agent/">Write a custom agent</a>.</p>
+<h2 id="discovery">Discovery</h2>
+<p><code>tensor_optix.discovery</code> looks at a dataset or a Gymnasium environment before you train. It:</p>
+<ul>
+<li>profiles the data and detects the structure that decides validation;</li>
+<li>checks for leakage and shift;</li>
+<li>compares model families or RL algorithms under a fixed budget, and recommends one with statistical evidence;</li>
+<li>optionally searches for new feature expressions and keeps only those confirmed on data the search never saw.</li>
+</ul>
+<p>Every finding is accepted or rejected by you, and <code>build()</code> applies only the accepted ones. See the <a href="guides/discovery/">Discovery guide</a>, the <a href="guides/discovery-statistics/">statistics behind it</a>, and <a href="guides/gbdt/">gradient-boosted trees</a> for the native boosted-tree family.</p>
 <h2 id="learning-to-learn-engine">Learning-to-Learn Engine</h2>
 <p>An optional layer on top that learns <em>across</em> training runs rather than within one: a structured experiment ledger, concurrent trial scheduling, cross-task transfer with a conservative abstention gate, a closed grammar for discovering better training procedures, and a recommend-only live adaptive runtime that never auto-promotes a change. See the <a href="guides/learning-to-learn/">Learning-to-Learn Engine guide</a>.</p>
               
@@ -339,5 +350,5 @@
 
 <!--
 MkDocs version : 1.6.1
-Build Date UTC : 2026-11-27 06:47:30.471151+00:00
+Build Date UTC : 2026-12-01 04:58:55.350347+00:00
 -->
