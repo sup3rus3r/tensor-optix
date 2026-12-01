@@ -325,6 +325,7 @@
 <ul>
 <li><code>rewards[k]</code> is the outcome of <code>actions[k]</code>.</li>
 <li>A seat's last acted step of an episode carries the terminal reward with <code>terminated</code> (or <code>truncated</code>) set, so <code>dones</code> marks real episode boundaries for GAE / n-step returns.</li>
+<li>When that step was cut by a time limit (<code>truncated</code> without <code>terminated</code>), the seat's observation on its final turn is stored in <code>EpisodeData.truncation_obs</code> for that step, so learners bootstrap its future value. The Parallel pipeline stores the observation <code>step()</code> returns for the truncated seat.</li>
 <li>No un-acted-on step is ever appended, so agents' <code>act()</code>-populated rollout caches stay in sync with <code>rewards</code>.</li>
 </ul>
 <p><strong>Known limitation.</strong> The outcome of a seat's <em>last</em> action in a window only arrives on its next turn, which belongs to the next window. That one reward per seat per window boundary is not credited (the step keeps reward <code>0.0</code> and no done flag). <code>final_obs</code> is <code>None</code> for AEC windows - there is no per-seat post-window observation to bootstrap from.</p>

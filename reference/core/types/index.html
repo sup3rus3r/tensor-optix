@@ -286,10 +286,18 @@ class EpisodeData:
     # Per-step hidden state tuples stored by recurrent agents.
     # Shape: List[T] of (h, c) for LSTM, or List[T] of h for GRU.
     # None for non-recurrent agents.
+    truncation_obs: Optional[Dict[int, Any]] = None
+    # Observation returned by every step that ended by truncation (a time
+    # limit) rather than termination, keyed by the step's index in the window.
+    # The pipeline resets the env right after such a step, so this is the only
+    # record of the state at the cutoff. Learners bootstrap the future value
+    # from it. Indices of terminated steps are never present.
 
     @property
     def dones(self) -&gt; List[bool]:
-        &quot;&quot;&quot;Convenience: True when episode ended for any reason.&quot;&quot;&quot;
+        &quot;&quot;&quot;Convenience: True when episode ended for any reason. Use it for
+        episode boundaries, not to zero the future value: a truncated step has
+        one (see truncation_obs).&quot;&quot;&quot;
 
     @property
     def total_reward(self) -&gt; float: ...

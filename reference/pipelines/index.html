@@ -268,6 +268,13 @@
                         the window ended at a terminal state. On-policy agents
                         use this to bootstrap V(s_T) correctly when the window
                         ends mid-episode.
+        truncation_obs: {step index: observation returned by that step} for every
+                        step that ended by truncation (a time limit). The env is
+                        reset right after, so learners bootstrap the future value
+                        of a cut-off episode from this instead of zeroing it.
+
+    Old gym envs (reset -&gt; obs, step -&gt; (obs, reward, done, info)) are accepted;
+    done with info[&quot;TimeLimit.truncated&quot;] is reported as truncated.
 
     Warning - gym.Env method name collision:
         gymnasium's env wrapper exposes close(), step(), reset(), render(), and
@@ -377,6 +384,7 @@
 <ul>
 <li><strong>Layout.</strong> Flat arrays are interleaved as <code>[t * n_envs + env]</code>. <code>EpisodeData.metadata["n_envs"]</code> records the env count and <code>EpisodeData.final_obs</code> is a <strong>list</strong> with one entry per env (the observation after that env's last step, <code>None</code> if that step ended an episode).</li>
 <li><strong>Autoreset.</strong> Vector envs are created with <code>autoreset_mode=SAME_STEP</code> (Gymnasium &gt;= 1.1), so the observation returned by a terminal step is already the first observation of the next episode. Gymnasium's default <code>NEXT_STEP</code> mode would instead insert one action-ignored, zero-reward "reset" transition after every episode into the training data. On Gymnasium 1.0.x (no <code>AutoresetMode</code>) the library falls back to the vector env's default.</li>
+<li><strong>Time-limit cutoffs.</strong> <code>EpisodeData.truncation_obs</code> maps the flat index of every truncated step to the observation that env reached, read from <code>info["final_obs"]</code> (<code>SAME_STEP</code>) or from the returned observation (<code>NEXT_STEP</code>, Gymnasium 1.0.x).</li>
 <li><strong>On-policy agents</strong> (PPO family) pass <code>n_envs</code> to <code>compute_gae()</code>, which runs the recurrence per env and bootstraps each env from its own <code>final_obs</code>.</li>
 <li><strong>Off-policy agents</strong> (DQN, Rainbow, SAC, TD3 - Torch and TF) pair each step with the next step <em>of the same env</em> when filling the replay buffer, and flush n-step accumulation per env.</li>
 <li><strong>Evaluators</strong> (<code>TorchEvaluator</code> / <code>TFEvaluator</code>) and the composite-score breadth signal split episodes per env.</li>
