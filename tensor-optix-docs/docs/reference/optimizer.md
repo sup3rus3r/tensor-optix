@@ -66,6 +66,11 @@ def __init__(
     val_pipeline: Optional[BasePipeline] = None,
     score_smoothing: int = 2,
     checkpoint_score_fn=None,
+    checkpoint_grace: int = 10,          # evaluations that cannot become best (cold start included)
+    checkpoint_avg_window: int = 5,      # best = highest mean of this many checkpoint scores
+    checkpoint_select: str = "mean",     # "lcb": mean - checkpoint_lcb_z standard errors
+    checkpoint_lcb_z: float = 1.0,
+    holdout_score_fn=None,               # scores the returned policy once on held-out data
     verbose: bool = False,
     verbose_log_file: Optional[str] = None,
     # ── DiagnosticController ──

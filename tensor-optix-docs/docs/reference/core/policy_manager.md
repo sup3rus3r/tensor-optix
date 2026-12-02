@@ -152,7 +152,8 @@ def evolve(self, agent: BaseAgent, current_score: float) -> bool:
     """
     Called when the loop enters DORMANT state.
 
-    Compares current_score against the best checkpoint in the registry.
+    Compares current_score against the best checkpoint in the registry
+    (its selection score; primary_score for snapshots saved without one).
     - If current < best: loads best weights into agent. Returns True.
     - If current >= best: no-op. Returns False.
     """
@@ -162,9 +163,11 @@ def spawn_variant(
     agent_shell: BaseAgent,
     noise_scale: float = 0.01,
     mutation_fn: Optional[Callable[[BaseAgent], None]] = None,
+    snapshot: Optional[PolicySnapshot] = None,
 ) -> BaseAgent:
     """
-    Clone best checkpoint into agent_shell and apply mutation.
+    Clone best checkpoint (or `snapshot` when given) into agent_shell and
+    apply mutation.
 
     Loads the best known weights into agent_shell, then perturbs its
     hyperparameters with multiplicative Gaussian noise. If mutation_fn
@@ -177,6 +180,14 @@ def spawn_variant(
     Returns agent_shell (mutated in place, also returned for chaining).
     """
 ```
+
+**With a LoopController.** `PolicyManagerCallback` follows the loop's own
+best snapshot (`on_improvement`) and selection score (`on_selection_score`).
+On DORMANT it restores that snapshot only when the current selection score
+is below the best's, and spawned variants clone it - never a snapshot another
+run left in the same directory. Before any checkpoint has become best (the
+loop's grace period) it neither rolls back nor spawns. Drivers that do not
+report selection scores keep the `evolve()` behaviour below.
 
 `evolve()`'s rollback target is `self._registry.best`, which `CheckpointRegistry`
 only ever updates via the caller's own accept decision - see

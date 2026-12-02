@@ -437,6 +437,11 @@ class TrialOrchestrator:
         ckpt_dir = os.path.join(self._run_ckpt_dir, f"trial_{trial.number}")
         os.makedirs(ckpt_dir, exist_ok=True)
 
+        # Trials are short: unless the caller says otherwise, keep the legacy
+        # best-checkpoint rule (every evaluation competes) so a trial that ends
+        # within the default grace period still has a checkpoint to score.
+        trial_kwargs = {"checkpoint_grace": 0, "checkpoint_avg_window": 1}
+        trial_kwargs.update(self._rloptimizer_kwargs)
         rl = RLOptimizer(
             agent=agent,
             pipeline=pipeline,
@@ -444,7 +449,7 @@ class TrialOrchestrator:
             checkpoint_dir=ckpt_dir,
             val_pipeline=val_pipeline,
             checkpoint_score_fn=self._checkpoint_score_fn,
-            **self._rloptimizer_kwargs,
+            **trial_kwargs,
         )
 
         # Attach the intermediate reporter (enables pruning)
@@ -464,6 +469,8 @@ class TrialOrchestrator:
         # Record weights path so run() can hand it to the main agent
         self._trial_weights[trial.number] = best.weights_path
 
-        score = best.eval_metrics.primary_score
+        # The score the checkpoint was selected with (the external
+        # checkpoint_score_fn value when one is given).
+        score = best.rank_score
         logger.info("Trial %d finished — score=%.4f params=%s", trial.number, score, params)
         return score

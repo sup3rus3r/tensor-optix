@@ -118,7 +118,11 @@ def _strategy_trial_worker(
         # run with a no-op tuning optimizer so the comparison isn't
         # confounded by two competing LR-adjustment mechanisms.
         touches_lr = candidate_params is not None and op_name == "lr_trend"
-        rl_kwargs = dict(rloptimizer_kwargs)
+        # Trials are short: unless the caller says otherwise, keep the legacy
+        # best-checkpoint rule (every evaluation competes) so a trial that ends
+        # within the default grace period still has a checkpoint to score.
+        rl_kwargs = {"checkpoint_grace": 0, "checkpoint_avg_window": 1}
+        rl_kwargs.update(rloptimizer_kwargs)
         if touches_lr:
             rl_kwargs = {k: v for k, v in rl_kwargs.items() if k != "optimizer"}
             rl_kwargs["optimizer"] = _build_noop_optimizer()
@@ -143,7 +147,8 @@ def _strategy_trial_worker(
         status = "cancelled" if cancel_event.is_set() else "completed"
         result_queue.put({
             "trial_index": trial_index, "status": status,
-            "score": best.eval_metrics.primary_score if best is not None else None,
+            # The score the checkpoint was selected with (as TrialOrchestrator reports it).
+            "score": best.rank_score if best is not None else None,
             "weights_path": best.weights_path if best is not None else None,
             "error": None, "pid": pid, "started_at": started_at, "finished_at": time.time(),
         })

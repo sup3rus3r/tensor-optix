@@ -31,6 +31,11 @@ def make_unicorn_sequence():
 
 
 def make_controller(criteria_mode, tmp_path, **kwargs):
+    # These tests isolate criteria_mode / confirmation on short scripted runs:
+    # every evaluation competes for best checkpoint (legacy selection rule).
+    # Grace period and rolling-mean selection: test_checkpoint_selection.py.
+    kwargs.setdefault("checkpoint_grace", 0)
+    kwargs.setdefault("checkpoint_avg_window", 1)
     agent = DummyAgent()
     evaluator = DummyEvaluator()
     pipeline = DummyPipeline(rewards_sequence=make_unicorn_sequence())
@@ -58,13 +63,22 @@ def make_controller(criteria_mode, tmp_path, **kwargs):
 class TestLegacyBehaviorUnchangedByDefault:
 
     def test_default_criteria_mode_reproduces_unicorn_bug(self, tmp_path):
-        # Proves the default (criteria_mode="none") is bit-identical to the
-        # pre-existing behavior: the unicorn permanently wins, exactly the
-        # bug this whole mechanism exists to fix when opted into.
+        # Under the legacy selection rule, criteria_mode="none" is bit-identical
+        # to the pre-existing behavior: the unicorn permanently wins, exactly
+        # the bug criteria_mode exists to fix when opted into.
         controller = make_controller(criteria_mode="none", tmp_path=tmp_path)
         controller.run()
         assert controller.best_snapshot.eval_metrics.primary_score == 95.0
         assert controller.best_snapshot.eval_metrics.episode_id == 5
+
+    def test_default_selection_rule_does_not_crown_the_unicorn(self, tmp_path):
+        # The default rule (grace 10, mean of 5) never lets the single ep5
+        # spike win: it falls inside the grace period.
+        controller = make_controller(criteria_mode="none", tmp_path=tmp_path,
+                                     checkpoint_grace=10, checkpoint_avg_window=5)
+        controller.run()
+        assert controller.best_snapshot.eval_metrics.episode_id != 5
+        assert controller.best_snapshot.rank_score == 60.0
 
 
 class TestAutoCriteriaModeFixesUnicorn:
@@ -122,6 +136,7 @@ class TestCompareOverrideRespected:
             agent=agent, evaluator=evaluator, optimizer=optimizer, pipeline=pipeline,
             checkpoint_registry=registry, backoff_scheduler=scheduler,
             max_episodes=10, criteria_mode="auto",
+            checkpoint_grace=0, checkpoint_avg_window=1,   # legacy rule: cold start is saved
         )
         controller.run()
         # Only the cold-start checkpoint (episode 0) should ever be saved —
@@ -181,6 +196,7 @@ class TestCheckpointScoreFnInteraction:
             checkpoint_registry=registry, backoff_scheduler=scheduler,
             max_episodes=10, criteria_mode="auto", checkpoint_score_fn=ckpt_fn,
             checkpoint_confirm_window=2,
+            checkpoint_grace=0, checkpoint_avg_window=1,   # legacy rule: short run
         )
         controller.run()
         # composite adjustment skipped -> ckpt_score used as-is; the isolated

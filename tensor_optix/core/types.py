@@ -145,3 +145,15 @@ class PolicySnapshot:
     # Empty (default) means this snapshot is weights-only: loading it
     # restores the model, not optimizer/scheduler/RNG continuity, so
     # "resume training" from it can only be approximate, not exact.
+    selection_score: Optional[float] = None
+    # The score this snapshot won best checkpoint with (LoopController: the
+    # rolling mean of recent checkpoint scores). Snapshots are ranked by it.
+    # None for snapshots saved without one; rank_score falls back to
+    # eval_metrics.primary_score.
+
+    @property
+    def rank_score(self) -> float:
+        """Score used to rank snapshots: selection_score, else primary_score."""
+        if self.selection_score is not None:
+            return float(self.selection_score)
+        return float(self.eval_metrics.primary_score)

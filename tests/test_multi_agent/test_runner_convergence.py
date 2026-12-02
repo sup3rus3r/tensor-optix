@@ -79,6 +79,10 @@ def _runner(scripts, tmp_path=None, **kw):
     pipeline = ScriptedPipeline(scripts)
     kw.setdefault("plateau_threshold", 2)
     kw.setdefault("dormant_threshold", 4)
+    # Short scripted runs: every scored window competes for best checkpoint
+    # (legacy rule); selection itself is covered in test_checkpoint_selection.
+    kw.setdefault("checkpoint_grace", 0)
+    kw.setdefault("checkpoint_avg_window", 1)
     runner = MultiAgentRunner(
         pipeline, agents,
         checkpoint_dir=str(tmp_path) if tmp_path is not None else None, **kw,

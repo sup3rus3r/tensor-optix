@@ -27,12 +27,18 @@ class CheckpointRegistry:
 ### Methods
 
 ```python
-def save(self, agent, eval_metrics: EvalMetrics, hyperparams: HyperparamSet) -> PolicySnapshot:
+def save(self, agent, eval_metrics: EvalMetrics, hyperparams: HyperparamSet,
+         selection_score: Optional[float] = None) -> PolicySnapshot:
     """
     Save current agent weights + metadata as a new snapshot.
-    Automatically prunes oldest snapshots beyond max_snapshots.
+    Automatically prunes oldest snapshots beyond max_snapshots, never the
+    best-ranked one. selection_score (default: eval_metrics.primary_score)
+    is the score the snapshot is ranked by.
     Returns the created PolicySnapshot.
     """
+
+def load(self, agent, snapshot: PolicySnapshot) -> PolicySnapshot:
+    """Restore agent weights from this specific snapshot."""
 
 def load_best(self, agent) -> Optional[PolicySnapshot]:
     """
@@ -66,6 +72,14 @@ def best(self) -> Optional[PolicySnapshot]: ...
 ```
 
 `load_ensemble` is how Stochastic Weight Averaging (SWA) is exposed at the registry level - it requires the agent to implement `average_weights()` (see [BaseAgent](base_agent.md)). An agent that only inherits `BaseAgent`'s no-op `average_weights()` is treated as not implementing it, and `load_ensemble` falls back to `load_best()` rather than loading nothing.
+
+**Ranking.** Snapshots are ranked by their selection score (stored as
+`selection_score` in the manifest and metadata; `PolicySnapshot.rank_score`),
+falling back to `primary_score` for snapshots saved without one - including
+manifests written by earlier versions. Ties go to the newest snapshot.
+`load_best()` on a fresh registry object, `load_ensemble()`,
+`PolicyManager.evolve()`, `ranked_snapshots` and `training_report()` all use
+this ranking. Pruning keeps the best-ranked snapshot plus the newest others.
 
 `CheckpointRegistry.save()` itself does no comparison - it trusts the caller
 and unconditionally overwrites `self._best` with whatever it's given. That

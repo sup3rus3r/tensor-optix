@@ -47,15 +47,11 @@ All three are decided by the [`ConvergenceMonitor`](../reference/core/convergenc
 
 When a `val_pipeline` is configured, `primary_score` is the **validation** score, not the training score. The training score can keep climbing while validation degrades - that's overfitting, and the loop is built to act on it rather than reward it.
 
-`run()` always restores the best known checkpoint before returning, regardless of how the loop ended (convergence, `stop()`, or `max_episodes`). Pass `checkpoint_score_fn` to drive checkpoint *selection* from an independent, deterministic external evaluation instead of the noisy training-window mean.
+`run()` restores the best checkpoint before returning, regardless of how the loop ended (convergence, `stop()`, or `max_episodes`). Pass `checkpoint_score_fn` to drive checkpoint *selection* from an independent, deterministic external evaluation instead of the noisy training-window mean.
 
-By default, "best" is the single episode with the highest `primary_score` -
-a raw point comparison. That's fine most of the time, but a lucky episode
-(reward concentrated on one favorable step, not earned consistently) can
-score higher than anything a genuinely better policy produces later, and
-become a permanent, unbeatable "best." `criteria_mode` and
-`checkpoint_confirmation` (both opt-in, off by default) widen the
-measurement and require corroboration before trusting an improvement - see
+"Best" is not a single lucky score. No evaluation in the first `checkpoint_grace` (10) can win, the cold-start baseline included, and after that checkpoints compete on the mean of the last `checkpoint_avg_window` (5) checkpoint scores. A run that ends before any checkpoint qualifies keeps its current weights. The best score is still the maximum of noisy measurements, so it is optimistic: report performance from an evaluation the checkpoint was not selected on. See [How the best checkpoint is chosen](../reference/core/loop_controller.md#how-the-best-checkpoint-is-chosen).
+
+A lucky episode with reward concentrated on one favorable step (a narrow success) is a separate problem. `criteria_mode` and `checkpoint_confirmation` (both opt-in) widen the measurement and require corroboration before trusting an improvement - see
 [Avoiding unicorn checkpoints](../guides/train-rl-agent.md#avoiding-unicorn-checkpoints).
 
 ## On-policy vs. off-policy rollback

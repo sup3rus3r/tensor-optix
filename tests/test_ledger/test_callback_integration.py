@@ -21,6 +21,7 @@ def make_controller(agent, evaluator, pipeline, tmp_path, max_episodes=5, callba
         checkpoint_registry=registry,
         backoff_scheduler=scheduler,
         max_episodes=max_episodes,
+        checkpoint_grace=0, checkpoint_avg_window=1,   # legacy checkpoint rule for a short run; see test_checkpoint_selection.py
         callbacks=callbacks or [],
     )
 

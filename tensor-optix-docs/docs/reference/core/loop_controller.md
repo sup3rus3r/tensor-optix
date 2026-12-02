@@ -96,6 +96,11 @@ def __init__(
     checkpoint_noise_k: float = 2.0,
     min_completed_episodes_before_dormant: int = 10,
     convergence_monitor: Optional[ConvergenceMonitor] = None,
+    checkpoint_grace: int = 10,
+    checkpoint_avg_window: int = 5,
+    checkpoint_select: str = "mean",         # or "lcb"
+    checkpoint_lcb_z: float = 1.0,
+    holdout_score_fn=None,
 )
 ```
 
@@ -112,16 +117,82 @@ Three separate concerns are kept deliberately independent inside the controller:
 2. **Convergence / degradation detection** - the raw `primary_score` of every observed window feeds the `ConvergenceMonitor`, which does its own multi-timescale smoothing and peak tracking (see [convergence](convergence.md)).
 3. **`checkpoint_score_fn`** - optional `Callable[[BaseAgent], float]` called after every eval episode to measure true policy quality independently of the training signal.
 
+### How the best checkpoint is chosen
+
+A single evaluation of a barely trained policy is mostly luck, and whatever
+is saved first is what every later policy must beat and what rollback,
+spawning and `run()` restore. The loop therefore chooses its best checkpoint
+with two rules:
+
+- **Grace period** (`checkpoint_grace`, default 10): no evaluation among the
+  first `checkpoint_grace` can become best. The cold-start baseline is
+  evaluation 0.
+- **Selection score** (`checkpoint_avg_window`, default 5): after the grace
+  period, a checkpoint competes with the mean of the last
+  `checkpoint_avg_window` checkpoint scores, all taken after the grace
+  period. When that mean beats the best by more than `improvement_margin`,
+  the current weights are saved with it as their selection score.
+- **Collapse guard**: the current checkpoint score must not be below the best
+  selection score. The mean includes scores of the preceding policies, so
+  without this a policy that has just collapsed could be saved on the
+  strength of its predecessors.
+
+A checkpoint score is `checkpoint_score_fn(agent)` when given, otherwise the
+window's `primary_score` (the composite score when `criteria_mode` is set).
+The selection score is stored in the registry and used everywhere a "best"
+is read: `load_best()`, the end-of-run restore, rollback on collapse, and
+`PolicyManagerCallback`'s rollback and spawning (which use this run's own
+best snapshot, not whatever else is in the directory). Until a best exists,
+nothing is restored: a run that ends inside the grace period returns its
+current weights, and rollback and spawning do nothing. The current value is
+`LoopController.selection_score`; callbacks receive it through
+`on_selection_score(episode_id, score)` (`None` while undefined).
+
+`checkpoint_grace=0, checkpoint_avg_window=1` reproduces the previous rule
+exactly (every evaluation competes, the cold start is saved). Short trial
+runs (`TrialOrchestrator` trials, discovery's algorithm trials) use it, so a
+trial that ends within the grace period still has a checkpoint.
+
+**The best score is optimistic (the winner's curse).** It is the highest of
+many noisy measurements, so it is partly the best policy and partly the
+luckiest measurement; averaging reduces this, it does not remove it. Three
+tools deal with it:
+
+- **`holdout_score_fn`** (`Callable[[BaseAgent], float]`, optional): called
+  once when `run()` completes, on the policy it returns (after the restore),
+  with data no checkpoint was selected on - other seeds, other episodes, a
+  held-out data split. Never used for any decision. Read it from
+  `holdout_score`. This is the number to report.
+- **`selection_report`** (set when `run()` completes, also passed to
+  callbacks as `on_selection_report(report)` and logged): the best selection
+  score; how many candidates competed (`candidates`) and how many were roughly
+  independent (`effective_candidates` = candidates / `checkpoint_avg_window`,
+  since overlapping averages share scores); the noise of one checkpoint score
+  (`noise_sd_single`, from successive differences, so slow genuine change
+  largely cancels) and of a selection score (`noise_sd_selection`); the
+  `expected_inflation` = `noise_sd_selection` x E[max of
+  `effective_candidates` standard normals] - how far above its true value the
+  winner is expected to land by luck alone, assuming independent normal noise;
+  and `holdout_score` with `selection_minus_holdout`.
+- **`checkpoint_select="lcb"`** (opt-in): rank by the window mean minus
+  `checkpoint_lcb_z` (default 1.0) standard errors of the window, so a
+  candidate needs a high *and* consistent window to win. The window spans
+  consecutive policies, so its spread includes genuine change as well as
+  noise: while the policy is still improving quickly this is more
+  conservative than `checkpoint_lcb_z` suggests. Needs
+  `checkpoint_avg_window >= 2`.
+
+Inflation also grows with the number of candidates compared (slowly, roughly
+with the square root of its logarithm) and shrinks with less noisy checkpoint
+scores: more evaluation episodes per checkpoint is the most direct way to
+reduce it.
+
 ### Avoiding "unicorn" checkpoints
 
-By default (`criteria_mode="none"`), checkpoint acceptance is a raw point
-comparison: `checkpoint_score > best + improvement_margin`. This is exactly
-what earlier versions did, kept as the default so upgrading never silently
-changes what gets checkpointed. The problem with it: a single lucky episode
-during early high-entropy exploration - reward concentrated on one step
-rather than earned consistently - can produce a raw score that no later,
-genuinely better policy ever beats, because that lucky episode becomes a
-permanent, unbeatable "best."
+The selection score above handles noise in the score. A different problem
+remains: a lucky episode with reward concentrated on one step rather than
+earned consistently is a *narrow* success, and a mean of such scores can
+still rank it above a broader policy.
 
 Two opt-in parameters address this, both documented in full on
 [BaseEvaluator](base_evaluator.md#measuring-good-as-more-than-one-number):
@@ -145,6 +216,11 @@ When `checkpoint_score_fn` is provided, composite scoring is skipped (the
 external eval is already presumed trustworthy) but confirmation still
 applies, guarding against a fluke in the external eval itself.
 
+Confirmation runs on top of the selection score: an improvement then needs
+the averaging lag plus `checkpoint_confirm_window` corroborating evaluations
+against an already smoothed best. One of the two is usually enough; with
+`checkpoint_confirmation`, consider `checkpoint_avg_window=1`.
+
 ### Methods
 
 ```python
@@ -152,8 +228,10 @@ def run(self) -> None:
     """
     Start the loop. Blocks until convergence, stop(), or max_episodes.
 
-    When run() returns, the agent always holds the best known weights -
-    whether stopped by convergence, budget, or manual stop().
+    When run() returns, the agent holds this run's best checkpoint -
+    whether stopped by convergence, budget, or manual stop() - or, when no
+    checkpoint has become best yet (the run ended inside the grace period),
+    its current weights.
     """
 
 def stop(self) -> None:
@@ -168,6 +246,15 @@ def state(self) -> LoopState: ...
 
 @property
 def best_snapshot(self) -> Optional[PolicySnapshot]: ...
+
+@property
+def selection_score(self) -> Optional[float]: ...   # current selection score
+
+@property
+def holdout_score(self) -> Optional[float]: ...     # holdout_score_fn on the returned policy
+
+@property
+def selection_report(self) -> Optional[dict]: ...   # see "How the best checkpoint is chosen"
 
 @property
 def monitor(self) -> ConvergenceMonitor: ...        # pass to TopologyController.set_scheduler

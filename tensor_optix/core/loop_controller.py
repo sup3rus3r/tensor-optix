@@ -11,6 +11,7 @@ from .checkpoint_registry import CheckpointRegistry
 from .backoff_scheduler import BackoffScheduler
 from .convergence import ConvergenceMonitor, ConvergenceRegime, ConvergenceReport
 from .checkpoint_confirmation import CheckpointConfirmationTracker
+from .checkpoint_selection import CheckpointSelector
 from .reward_shape import episode_breadth
 from .types import LoopState, EvalMetrics, PolicySnapshot
 from .diagnostic_controller import DiagnosticController
@@ -40,6 +41,15 @@ class LoopCallback:
     def on_hyperparam_update(self, old_params: dict, new_params: dict) -> None: ...
     def on_convergence(self, episode_id: int, report: ConvergenceReport) -> None:
         """Fired when the convergence regime or loop state changes."""
+    def on_selection_score(self, episode_id: int, score: Optional[float]) -> None:
+        """Fired after every checkpoint evaluation with the current selection
+        score (rolling mean of the recent checkpoint scores, the measure the
+        best checkpoint is chosen by), or None while it is not yet defined
+        (grace period, average still filling)."""
+    def on_selection_report(self, report: dict) -> None:
+        """Fired once at the end of run() with LoopController.selection_report:
+        the best selection score, an estimate of how much of it is luck
+        (winner's curse), and the holdout score when holdout_score_fn is set."""
 
 
 class LoopController:
@@ -95,6 +105,11 @@ class LoopController:
         checkpoint_noise_k: float = 2.0,
         min_completed_episodes_before_dormant: int = 10,
         convergence_monitor: Optional[ConvergenceMonitor] = None,
+        checkpoint_grace: int = 10,
+        checkpoint_avg_window: int = 5,
+        checkpoint_select: str = "mean",
+        checkpoint_lcb_z: float = 1.0,
+        holdout_score_fn=None,
     ):
         if cv_threshold is not None or gap_threshold is not None:
             warnings.warn(
@@ -157,7 +172,32 @@ class LoopController:
         #    training signal. When None, falls back to raw primary_score.
         self._score_window: deque = deque(maxlen=max(1, score_smoothing))
         self._best_smoothed: Optional[float] = None
-        self._best_raw: Optional[float] = None
+        # Best checkpoint selection. A single evaluation of a barely trained
+        # policy is mostly luck, and whatever wins first is what every later
+        # policy must beat and what rollback / spawn / run() restore:
+        #   - no evaluation in the first checkpoint_grace (the cold start is
+        #     evaluation 0) can win;
+        #   - after that a checkpoint is ranked by the mean of the last
+        #     checkpoint_avg_window checkpoint scores, all taken after the
+        #     grace period, and the current weights are saved when that mean
+        #     sets a new best -- provided the current score itself is not
+        #     below the previous best (so a policy that just collapsed is not
+        #     saved on the strength of its predecessors' scores).
+        # checkpoint_grace=0, checkpoint_avg_window=1 is the legacy rule
+        # (every single score competes, the first one wins) exactly.
+        # checkpoint_select="lcb" ranks by mean - checkpoint_lcb_z standard
+        # errors instead of the mean (see CheckpointSelector).
+        self._selector = CheckpointSelector(
+            grace=checkpoint_grace, avg_window=checkpoint_avg_window,
+            rule=checkpoint_select, lcb_z=checkpoint_lcb_z,
+        )
+        self._best_raw: Optional[float] = None     # best selection score
+        # Optional Callable[[BaseAgent], float]: scores the returned policy once,
+        # after the end-of-run restore, on data no checkpoint was selected on.
+        # Reported next to the selection score; never used for any decision.
+        self._holdout_score_fn = holdout_score_fn
+        self._holdout_score: Optional[float] = None
+        self._selection_report: Optional[dict] = None
 
         # Finished-episode accounting (see _account_episodes). Only active
         # when the evaluator reports "episodes_completed".
@@ -201,22 +241,31 @@ class LoopController:
             self._val_gen = self._val_pipeline.episodes()
             logger.info("Validation pipeline active — primary_score driven by val performance")
         self._fire("on_loop_start")
+        completed_ok = False
         try:
             self._cold_start()
             self._main_loop()
+            completed_ok = True
         except Exception as e:
             logger.exception("Loop terminated with exception: %s", e)
             raise
         finally:
             # Always restore best known weights before returning.
             # Caller gets the optimal policy regardless of how the loop ended.
+            # No best yet (the run ended inside the grace period): the current
+            # weights are returned as they are.
             if self._best_snapshot is not None:
-                self._registry.load_best(self._agent)
+                self._registry.load(self._agent, self._best_snapshot)
                 logger.info(
-                    "run() complete — restored best weights (episode %d, score=%.4f)",
+                    "run() complete — restored best weights (episode %d, selection score=%.4f)",
                     self._best_snapshot.episode_id,
-                    self._best_snapshot.eval_metrics.primary_score,
+                    self._best_snapshot.rank_score,
                 )
+            else:
+                logger.info("run() complete — no best checkpoint yet; keeping the current weights")
+            if completed_ok:
+                # Scored on the restored policy, before teardown / on_loop_stop.
+                self._finish_selection_report()
             self._pipeline.teardown()
             if self._val_pipeline is not None:
                 self._val_pipeline.teardown()
@@ -237,7 +286,57 @@ class LoopController:
         new optimizer starts fresh from the next suggest() call."""
         self._optimizer = optimizer
 
-    def _cold_start(self) -> PolicySnapshot:
+    def _selection_candidate(self, episode_id: int, ckpt_score: float) -> Optional[float]:
+        """
+        Record one checkpoint evaluation. Returns the selection score this
+        evaluation may compete with for best checkpoint, or None when it may
+        not compete (grace period, average not yet full, or the current score
+        is below the best). Fires on_selection_score.
+        """
+        candidate = self._selector.observe(ckpt_score, self._best_raw)
+        self._fire("on_selection_score", episode_id, self._selector.selection_score)
+        return candidate
+
+    @property
+    def selection_score(self) -> Optional[float]:
+        """Current selection score (rolling mean of the last
+        checkpoint_avg_window post-grace checkpoint scores, or its lower
+        confidence bound with checkpoint_select="lcb"), or None."""
+        return self._selector.selection_score
+
+    @property
+    def holdout_score(self) -> Optional[float]:
+        """holdout_score_fn(agent) on the returned policy, or None."""
+        return self._holdout_score
+
+    @property
+    def selection_report(self) -> Optional[dict]:
+        """Set when run() completes: CheckpointSelector.report() for this run --
+        best selection score, the estimated winner's-curse inflation and, with
+        holdout_score_fn, the holdout score and the gap to it."""
+        return self._selection_report
+
+    def _finish_selection_report(self) -> None:
+        if self._holdout_score_fn is not None:
+            try:
+                self._holdout_score = float(self._holdout_score_fn(self._agent))
+            except Exception as e:
+                logger.warning("holdout_score_fn raised: %s", e)
+                self._holdout_score = None
+        report = self._selector.report(self._best_raw, self._holdout_score)
+        report["best_episode"] = None if self._best_snapshot is None else self._best_snapshot.episode_id
+        self._selection_report = report
+        fmt = lambda v: "n/a" if v is None else f"{v:.4f}"
+        logger.info(
+            "Checkpoint selection: best=%s over %d candidates (~%d independent); "
+            "expected luck in that score ~ +%s; holdout=%s",
+            fmt(report["best_selection_score"]), report["candidates"],
+            report["effective_candidates"], fmt(report["expected_inflation"]),
+            fmt(report["holdout_score"]),
+        )
+        self._fire("on_selection_report", report)
+
+    def _cold_start(self) -> Optional[PolicySnapshot]:
         """
         Run episode 0 to establish the baseline.
         No hyperparameter tuning — just run, evaluate, store.
@@ -273,10 +372,16 @@ class LoopController:
             ckpt_score = eval_metrics.primary_score
         if self._checkpoint_confirmation_enabled:
             self._confirmation.observe(ckpt_score)
-        hyperparams = self._agent.get_hyperparams()
-        snapshot = self._registry.save(self._agent, eval_metrics, hyperparams)
-        self._best_snapshot = snapshot
-        self._best_raw = ckpt_score
+        # The baseline is evaluation 0: it is a checkpoint only when there is
+        # no grace period (legacy rule).
+        snapshot = None
+        candidate = self._selection_candidate(0, ckpt_score)
+        if candidate is not None:
+            hyperparams = self._agent.get_hyperparams()
+            snapshot = self._registry.save(self._agent, eval_metrics, hyperparams,
+                                           selection_score=candidate)
+            self._best_snapshot = snapshot
+            self._best_raw = candidate
         self._score_window.append(eval_metrics.primary_score)
         self._best_smoothed = float(np.mean(self._score_window))
         report = self._monitor.observe(eval_metrics.primary_score, at=0)
@@ -382,10 +487,10 @@ class LoopController:
                     self._breadth_history.append(breadths[-1])
 
                 if not self._checkpoint_confirmation_enabled:
-                    # Legacy path — bit-identical to pre-composite-scoring behavior.
-                    is_new_best = (
+                    candidate = self._selection_candidate(episode_id, ckpt_score)
+                    is_new_best = candidate is not None and (
                         self._best_raw is None
-                        or ckpt_score > self._best_raw + self._improvement_margin
+                        or candidate > self._best_raw + self._improvement_margin
                     )
                 else:
                     # checkpoint_score_fn is already presumed trustworthy (its own
@@ -404,8 +509,10 @@ class LoopController:
                         )
                     )
                     self._confirmation.observe(composite)
+                    candidate = self._selection_candidate(episode_id, composite)
                     candidate_metrics = EvalMetrics(
-                        primary_score=composite, metrics=eval_metrics.metrics,
+                        primary_score=composite if candidate is None else candidate,
+                        metrics=eval_metrics.metrics,
                         episode_id=episode_id,
                     )
                     # Compare against the composite score that won last time
@@ -413,7 +520,9 @@ class LoopController:
                     # saved snapshot — those are different scales once
                     # composite scoring is active, and comparing composite
                     # against raw would be apples-to-oranges.
-                    if self._best_raw is None:
+                    if candidate is None:
+                        is_new_best = False
+                    elif self._best_raw is None:
                         is_new_best = True
                     else:
                         baseline_metrics = EvalMetrics(
@@ -427,12 +536,15 @@ class LoopController:
                 if is_new_best:
                     hyperparams = self._agent.get_hyperparams()
                     self._best_snapshot = self._registry.save(
-                        self._agent, eval_metrics, hyperparams
+                        self._agent, eval_metrics, hyperparams, selection_score=candidate,
                     )
-                    self._best_raw = ckpt_score
+                    self._best_raw = candidate
                     self._fire("on_improvement", self._best_snapshot)
                     if self._verbose:
-                        self._vprint(f"  CKPT     SAVED  ckpt_score={ckpt_score:.2f}  (new best)")
+                        self._vprint(
+                            f"  CKPT     SAVED  ckpt_score={ckpt_score:.2f}  "
+                            f"selection={candidate:.2f}  (new best)"
+                        )
                     logger.info(
                         "Episode %d: NEW BEST (ckpt) score=%.4f smoothed=%.4f state=%s interval=%d",
                         episode_id, ckpt_score, smoothed,
@@ -440,14 +552,31 @@ class LoopController:
                         self._scheduler.current_interval,
                     )
                 elif self._verbose:
-                    if self._checkpoint_confirmation_enabled and self._confirmation.last_reason == "unconfirmed":
+                    if self._selector.selection_score is None:
+                        self._vprint(
+                            f"  CKPT     skipped (grace / averaging)  ckpt_score={ckpt_score:.2f}  "
+                            f"evaluation {self._selector.evaluations}, grace {self._selector.grace}, "
+                            f"average of {self._selector.avg_window}"
+                        )
+                    elif self._best_raw is None:
+                        self._vprint(f"  CKPT     skipped  ckpt_score={ckpt_score:.2f}")
+                    elif self._checkpoint_confirmation_enabled and self._confirmation.last_reason == "unconfirmed":
                         self._vprint(
                             f"  CKPT     skipped (unconfirmed)  ckpt_score={ckpt_score:.2f} "
                             f">= best={self._best_raw:.2f} — awaiting corroboration"
                         )
-                    else:
+                    elif ckpt_score < self._best_raw:
+                        # The window's own score is below the best (whatever
+                        # its window's selection score): never saved.
                         self._vprint(
                             f"  CKPT     skipped (below best)  ckpt_score={ckpt_score:.2f} < best={self._best_raw:.2f}"
+                        )
+                    else:
+                        margin = f"+{self._improvement_margin:g}" if self._improvement_margin else ""
+                        self._vprint(
+                            f"  CKPT     skipped (below best)  selection={self._selector.selection_score:.2f} "
+                            f"<= best{margin}={self._best_raw + self._improvement_margin:.2f}  "
+                            f"ckpt_score={ckpt_score:.2f}"
                         )
 
                 # ── Convergence: multi-timescale detection ───────────────────
@@ -560,6 +689,9 @@ class LoopController:
         self._score_window.clear()
         self._best_smoothed = None
         self._best_raw = None
+        # Scores on the old scale are not comparable: the grace period and
+        # the average start over.
+        self._selector.reset()
         self._metrics_history.clear()
         self._consecutive_above_target = 0
         self._confirmation = CheckpointConfirmationTracker(**self._checkpoint_confirm_args)
@@ -664,7 +796,7 @@ class LoopController:
             and agent_supports_rollback
             and self._best_snapshot is not None
         ):
-            self._registry.load_best(self._agent)
+            self._registry.load(self._agent, self._best_snapshot)
             # Scores before the restore describe the collapsed policy.
             self._monitor.note_restored(at=episode_id)
             self._restored_unrecovered = True

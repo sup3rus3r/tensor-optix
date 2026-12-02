@@ -6,7 +6,7 @@ import numpy as np
 from .meta_controller import MetaAction
 
 from .base_agent import BaseAgent
-from .checkpoint_registry import CheckpointRegistry
+from .checkpoint_registry import CheckpointRegistry, _rank
 from .loop_controller import LoopCallback
 from .types import EvalMetrics, PolicySnapshot
 from tensor_optix.utils.console import safe_print
@@ -405,8 +405,8 @@ class PolicyManager:
         if self._registry is not None:
             manifest = self._registry._load_manifest()
             if manifest:
-                best_entry = max(manifest, key=lambda e: e["primary_score"])
-                best_score = best_entry.get("primary_score")
+                best_entry = max(manifest, key=_rank)
+                best_score = _rank(best_entry)[0]
                 # Load full snapshot to access the complete metrics dict
                 snap = self._registry._load_snapshot_from_dir(best_entry["snapshot_dir"])
                 if snap is not None:
@@ -427,7 +427,8 @@ class PolicyManager:
         """
         Called when the loop enters DORMANT state.
 
-        Compares current_score against the best checkpoint in the registry.
+        Compares current_score against the best checkpoint in the registry
+        (its selection score; primary_score for snapshots saved without one).
         - If current < best: loads best weights into agent. Returns True.
         - If current >= best: no-op. Returns False.
 
@@ -440,17 +441,17 @@ class PolicyManager:
             if not manifest:
                 logger.debug("PolicyManager.evolve: registry empty — skipping")
                 return False
-            best_entry = max(manifest, key=lambda e: e["primary_score"])
+            best_entry = max(manifest, key=_rank)
             best = self._registry._load_snapshot_from_dir(best_entry["snapshot_dir"])
             if best is None:
                 logger.debug("PolicyManager.evolve: could not load snapshot metadata — skipping")
                 return False
 
-        if current_score < best.eval_metrics.primary_score:
+        if current_score < best.rank_score:
             logger.info(
                 "PolicyManager.evolve: current=%.4f < best=%.4f — rolling back to %s",
                 current_score,
-                best.eval_metrics.primary_score,
+                best.rank_score,
                 best.snapshot_id,
             )
             self._registry.load_best(agent)
@@ -459,7 +460,7 @@ class PolicyManager:
         logger.debug(
             "PolicyManager.evolve: current=%.4f >= best=%.4f — no rollback",
             current_score,
-            best.eval_metrics.primary_score,
+            best.rank_score,
         )
         return False
 
@@ -468,6 +469,7 @@ class PolicyManager:
         agent_shell: BaseAgent,
         noise_scale: float = 0.01,
         mutation_fn: Optional[Callable[[BaseAgent], None]] = None,
+        snapshot: Optional[PolicySnapshot] = None,
     ) -> BaseAgent:
         """
         Clone best checkpoint into agent_shell and apply mutation.
@@ -483,6 +485,8 @@ class PolicyManager:
                      numeric hyperparam. Default 0.01 (1% perturbation).
         mutation_fn: optional callable(agent) -> None for weight-space
                      perturbation. Called after hyperparams are applied.
+        snapshot:    clone this snapshot instead of the registry's best
+                     (PolicyManagerCallback passes the loop's own best).
 
         Returns agent_shell (mutated in place, also returned for chaining).
 
@@ -490,7 +494,10 @@ class PolicyManager:
             variant = pm.spawn_variant(MyAgent(...), noise_scale=0.05)
             pm.add_agent(variant, weight=0.5)
         """
-        snapshot = self._registry.load_best(agent_shell)
+        if snapshot is not None:
+            self._registry.load(agent_shell, snapshot)
+        else:
+            snapshot = self._registry.load_best(agent_shell)
         if snapshot is None:
             logger.warning(
                 "PolicyManager.spawn_variant: registry empty — variant starts from scratch"
@@ -560,11 +567,12 @@ class PolicyManager:
     @property
     def ranked_snapshots(self) -> List[dict]:
         """
-        All registry snapshots ranked by primary_score (highest first).
-        Returns raw manifest dicts: {snapshot_id, primary_score, episode_id, ...}
+        All registry snapshots ranked like CheckpointRegistry ranks them:
+        selection score (primary_score for snapshots saved without one),
+        highest first. Returns raw manifest dicts.
         """
         manifest = self._registry._load_manifest()
-        return sorted(manifest, key=lambda e: e["primary_score"], reverse=True)
+        return sorted(manifest, key=_rank, reverse=True)
 
     @property
     def ensemble_size(self) -> int:
@@ -627,6 +635,13 @@ class PolicyManagerCallback(LoopCallback):
         self._metrics_history: List[EvalMetrics] = []
         self._reported: bool = False
         self._resume_after_dormant: bool = False
+        # The loop's own best checkpoint and current selection score, from
+        # on_improvement / on_selection_score. Rollback and spawning use these
+        # rather than the registry directory (which another run may share)
+        # and compare like with like (selection score vs selection score).
+        self._loop_best: Optional[PolicySnapshot] = None
+        self._selection: Optional[float] = None
+        self._loop_reports_selection: bool = False
 
     def consume_dormant_resume(self) -> bool:
         """
@@ -649,6 +664,34 @@ class PolicyManagerCallback(LoopCallback):
             self._last_score = eval_metrics.primary_score
             self._metrics_history.append(eval_metrics)
 
+    def on_improvement(self, snapshot: PolicySnapshot) -> None:
+        self._loop_best = snapshot
+
+    def on_selection_score(self, episode_id: int, score: Optional[float]) -> None:
+        self._loop_reports_selection = True
+        self._selection = score
+
+    def _rollback_to_best(self) -> None:
+        """Restore the best weights if the current policy is worse than them.
+
+        With a LoopController (which reports selection scores) the loop's own
+        best snapshot is restored when the current selection score is below
+        its selection score; nothing happens while no best exists yet (grace
+        period) or while the current selection score is undefined. Other
+        drivers fall back to PolicyManager.evolve on the last raw score."""
+        if not self._loop_reports_selection:
+            if self._last_score is not None:
+                self._pm.evolve(self._agent, self._last_score)
+            return
+        best = self._loop_best
+        if best is None or self._selection is None or self._selection >= best.rank_score:
+            return
+        logger.info(
+            "PolicyManager: selection score %.4f < best %.4f — rolling back to %s",
+            self._selection, best.rank_score, best.snapshot_id,
+        )
+        self._pm._registry.load(self._agent, best)
+
     def on_dormant(self, episode_id: int) -> None:
         """
         Decision tree at DORMANT — math-driven, no external thresholds:
@@ -669,15 +712,23 @@ class PolicyManagerCallback(LoopCallback):
         # Step 1: rebalance ensemble weights from score history
         self._pm.auto_update_weights()
 
-        # Step 2: always rollback to best checkpoint weights.
-        # evolve() loads best weights if current < best, no-op otherwise.
-        if self._last_score is not None:
-            self._pm.evolve(self._agent, self._last_score)
+        # Step 2: rollback to the best checkpoint if the current policy is
+        # worse (no-op otherwise, and while no best exists yet).
+        self._rollback_to_best()
 
         # Step 3: spawn or stop — determined purely by budget.
         # agent_factory is not None signals the user wants spawning enabled.
         # _do_spawn mutates self._agent in-place (see its docstring).
-        if self._agent_factory is not None and not self._pm.budget_exhausted:
+        if (
+            self._agent_factory is not None and not self._pm.budget_exhausted
+            and self._loop_reports_selection and self._loop_best is None
+        ):
+            # No best checkpoint yet (grace period): a variant would have
+            # nothing to clone. Leave the loop's default (stop) in place.
+            logger.info(
+                "Episode %d: DORMANT before any best checkpoint — not spawning", episode_id,
+            )
+        elif self._agent_factory is not None and not self._pm.budget_exhausted:
             # Budget remaining → spawn variant into active agent, keep training.
             if self._meta is not None:
                 action = self._meta.decide(self._metrics_history, self._pm.status())
@@ -746,12 +797,12 @@ class PolicyManagerCallback(LoopCallback):
         if self._agent_factory is not None:
             # Factory mode: create a fresh agent shell, clone best weights into it.
             new_agent = self._agent_factory()
-            self._pm.spawn_variant(new_agent, noise_scale=hp_noise)
+            self._pm.spawn_variant(new_agent, noise_scale=hp_noise, snapshot=self._loop_best)
             new_agent.perturb_weights(weight_noise)
             self._pm.add_agent(new_agent, weight=1.0)
         else:
             # In-place mode: mutate the active agent from the best checkpoint.
-            self._pm.spawn_variant(self._agent, noise_scale=hp_noise)
+            self._pm.spawn_variant(self._agent, noise_scale=hp_noise, snapshot=self._loop_best)
             self._agent.perturb_weights(weight_noise)
 
         logger.info(

@@ -376,7 +376,9 @@ def test_single_learner_pipeline_works_under_rloptimizer(tmp_path):
     inner = Pipeline(n_windows=500)
     learner = BaseAgentLearner("learner")
     sp = SelfPlayPipeline(inner, learner_seat="a", config=SelfPlayConfig(snapshot_every=3, seed=0))
-    opt = RLOptimizer(agent=learner, pipeline=sp, max_episodes=12,
+    # 20 episodes: past the default checkpoint grace period (10) plus a full
+    # 5-score selection window, so a best checkpoint exists.
+    opt = RLOptimizer(agent=learner, pipeline=sp, max_episodes=20,
                       checkpoint_dir=str(tmp_path / "ckpt"))
     opt.run()
     assert opt.best_snapshot is not None

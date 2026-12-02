@@ -144,6 +144,13 @@ class _POMDPCartPoleWrapper(gym.ObservationWrapper):
         return obs[[0, 2]]
 
 
+# Evaluation seeds. Progress tracking and checkpoint selection use episodes
+# seeded seed + 10_000 + i. The final score uses a disjoint block that no
+# checkpoint was ever selected on: re-scoring the selected checkpoint on the
+# episodes it won on reports the maximum of noisy scores, not its performance.
+FINAL_SEED_OFFSET = 50_000
+
+
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 #  Evaluation helpers  (deterministic, cache-safe)
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -257,6 +264,7 @@ class _RecurrentBatchPipeline(_BP):
                 if hasattr(self._agent, "reset_hidden"): self._agent.reset_hidden()
                 self._needs_reset = False
             obs_list, act_list, rew_list, term_list, trunc_list, info_list = [], [], [], [], [], []
+            cut_obs = {}
             starts = [0]
             for i in range(self._window_size):
                 obs_list.append(self._obs)
@@ -265,6 +273,8 @@ class _RecurrentBatchPipeline(_BP):
                 nobs, r, term, trunc, info = self._env.step(action)
                 rew_list.append(float(r)); term_list.append(bool(term))
                 trunc_list.append(bool(trunc)); info_list.append(info)
+                if trunc and not term:
+                    cut_obs[i] = nobs
                 if term or trunc:
                     self._obs, _ = self._env.reset()
                     if hasattr(self._agent, "reset_hidden"): self._agent.reset_hidden()
@@ -277,6 +287,7 @@ class _RecurrentBatchPipeline(_BP):
                 rewards=rew_list, terminated=term_list, truncated=trunc_list,
                 infos=info_list, episode_id=self._window_id,
                 episode_starts=starts, final_obs=None if last_done else self._obs,
+                truncation_obs=cut_obs or None,
             )
             self._window_id += 1
     def teardown(self): self._env.close()
@@ -325,15 +336,20 @@ class _Tracker(LoopCallback):
 
 def _collect_window(env, agent, window_size, carry_obs):
     obs = carry_obs; obs_l, act_l, rew_l, term_l, trunc_l = [], [], [], [], []
-    for _ in range(window_size):
+    cut_obs = {}   # observation at each time-limit cutoff, as BatchPipeline records it
+    for i in range(window_size):
         obs_l.append(obs); act_l.append(agent.act(obs))
         nobs, r, t, tr, _ = env.step(act_l[-1])
         rew_l.append(float(r)); term_l.append(bool(t)); trunc_l.append(bool(tr))
+        if tr and not t:
+            cut_obs[i] = nobs
         obs = nobs if not (t or tr) else env.reset()[0]
     return EpisodeData(
         observations=np.array(obs_l), actions=np.array(act_l),
         rewards=rew_l, terminated=term_l, truncated=trunc_l,
         infos=[{}] * window_size, episode_id=0,
+        final_obs=None if (term_l[-1] or trunc_l[-1]) else obs,
+        truncation_obs=cut_obs or None,
     ), obs
 
 
@@ -372,7 +388,7 @@ def train_vanilla(cfg: dict, seed: int) -> dict:
     try:
         agent = cfg["baseline_agent_factory"](seed)
         tracker = _run_vanilla(cfg, seed, agent, lambda seed: cfg["eval_fn"](agent, cfg["env_id"], seed=seed))
-        final = cfg["eval_fn"](agent, cfg["env_id"], seed=seed + 10_000)
+        final = cfg["eval_fn"](agent, cfg["env_id"], seed=seed + FINAL_SEED_OFFSET)
         tracker.history.append((tracker.total_steps, final))
         if tracker.steps_to_solve is None and final >= cfg["solve_threshold"]:
             tracker.steps_to_solve = tracker.total_steps
@@ -436,7 +452,7 @@ def train_vanilla_recurrent(cfg: dict, seed: int) -> dict:
             if steps_to_solve is None and score >= cfg["solve_threshold"]:
                 steps_to_solve = total
     env.close()
-    final = history[-1][1] if history else 0.0
+    final = eval_recurrent_ppo(agent, env_factory, seed=seed + FINAL_SEED_OFFSET)
     return {
         "method": "Baseline", "seed": seed, "total_steps": total,
         "steps_to_solve": steps_to_solve, "final_score": final,
@@ -479,7 +495,9 @@ def train_optix(cfg: dict, seed: int) -> dict:
         e = gym.make(cfg["env_id"])
         a = make_agent(e, **cfg.get("make_agent_kwargs", {}))
         e.close()
-        agent_holder["agent"] = a
+        # The spawned variant joins the PolicyManager ensemble; the loop keeps
+        # training `agent`. Evaluation must stay on the trained agent, so the
+        # variant is not swapped into agent_holder.
         return a
 
     pm_cb = pm.as_callback(agent, agent_factory=_agent_factory)
@@ -543,7 +561,7 @@ def train_optix(cfg: dict, seed: int) -> dict:
         shutil.rmtree(ckpt_dir, ignore_errors=True)
         raise
 
-    final = cfg["eval_fn"](agent_holder["agent"], cfg["env_id"], seed=seed + 10_000)
+    final = cfg["eval_fn"](agent_holder["agent"], cfg["env_id"], seed=seed + FINAL_SEED_OFFSET)
     tracker.history.append((tracker.total_steps, final))
     if tracker.steps_to_solve is None and final >= cfg["solve_threshold"]:
         tracker.steps_to_solve = tracker.total_steps
@@ -607,7 +625,8 @@ def train_optix_recurrent(cfg: dict, seed: int) -> dict:
             ),
             hyperparams=HyperparamSet(params=RPPO_HP.copy(), episode_id=0),
         )
-        agent_holder["agent"] = na; return na
+        # Ensemble member only; the loop keeps training `agent` (see train_optix).
+        return na
 
     pm_cb = pm.as_callback(agent, agent_factory=_agent_factory)
     tracker = _Tracker(
@@ -639,7 +658,7 @@ def train_optix_recurrent(cfg: dict, seed: int) -> dict:
     rl_opt.add_callback(tracker); rl_opt.add_callback(pm_cb)
     rl_opt.run()
 
-    final = eval_recurrent_ppo(agent_holder["agent"], env_factory, seed=seed + 10_000)
+    final = eval_recurrent_ppo(agent_holder["agent"], env_factory, seed=seed + FINAL_SEED_OFFSET)
     tracker.history.append((tracker.total_steps, final))
     if tracker.steps_to_solve is None and final >= cfg["solve_threshold"]:
         tracker.steps_to_solve = tracker.total_steps
@@ -716,7 +735,7 @@ def train_neuroevo(cfg: dict, seed: int) -> dict:
     )
     opt.run()
 
-    final = eval_neuroevo(agent, cfg["env_id"], seed=seed + 10_000)
+    final = eval_neuroevo(agent, cfg["env_id"], seed=seed + FINAL_SEED_OFFSET)
     tracker.history.append((tracker.total_steps, final))
     if tracker.steps_to_solve is None and final >= cfg["solve_threshold"]:
         tracker.steps_to_solve = tracker.total_steps

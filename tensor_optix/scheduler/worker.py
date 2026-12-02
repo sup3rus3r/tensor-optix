@@ -79,6 +79,11 @@ def _trial_worker(
 
         reporter = _ReportingCallback()
 
+        # Trials are short: unless the caller says otherwise, keep the legacy
+        # best-checkpoint rule (every evaluation competes) so a trial that ends
+        # within the default grace period still has a checkpoint to score.
+        trial_kwargs = {"checkpoint_grace": 0, "checkpoint_avg_window": 1}
+        trial_kwargs.update(rloptimizer_kwargs)
         rl = RLOptimizer(
             agent=agent,
             pipeline=pipeline,
@@ -87,7 +92,7 @@ def _trial_worker(
             val_pipeline=val_pipeline,
             checkpoint_score_fn=checkpoint_score_fn,
             callbacks=[reporter],
-            **rloptimizer_kwargs,
+            **trial_kwargs,
         )
         reporter._stop_fn = rl.stop
 
@@ -98,7 +103,9 @@ def _trial_worker(
         result_queue.put({
             "trial_number": trial_number,
             "status": status,
-            "score": best.eval_metrics.primary_score if best is not None else None,
+            # The score the checkpoint was selected with (checkpoint_score_fn's
+            # value when one is given), as TrialOrchestrator reports it.
+            "score": best.rank_score if best is not None else None,
             "weights_path": best.weights_path if best is not None else None,
             "error": None,
             "pid": pid,

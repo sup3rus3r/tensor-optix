@@ -68,16 +68,53 @@ opt.best_snapshot   # -> PolicySnapshot: best weights + EvalMetrics + Hyperparam
 
 Loop states: `ACTIVE → COOLING → DORMANT → watchdog shutdown or policy spawn`. Every non-improving eval counts toward `COOLING`/`DORMANT` (on-policy and off-policy alike), and the eval interval backs off while the score is flat - set `backoff_factor=1.0` to evaluate every window. `rollback_on_degradation=True` restores the best checkpoint when a degradation is confirmed over `min_consecutive_degradations` evals (on-policy agents only). On shutdown the loop restores best-known weights, not the final checkpoint. See [Concepts](../getting-started/concepts.md) for why, and [Loop controller reference](../reference/core/loop_controller.md) for the full constructor and degradation-handling details.
 
+## How the best checkpoint is chosen
+
+The checkpoint that `run()` returns, that rollback restores and that spawned
+variants copy is chosen so that one lucky score cannot win:
+
+```python
+opt = RLOptimizer(
+    agent=agent,
+    pipeline=pipeline,
+    checkpoint_grace=10,         # default: the first 10 evaluations (cold start included) cannot win
+    checkpoint_avg_window=5,     # default: compete on the mean of the last 5 checkpoint scores
+)
+```
+
+The current weights are saved when the mean sets a new best and the current
+score is not below the previous best. A run that ends before any checkpoint
+qualifies keeps its current weights. `checkpoint_grace=0,
+checkpoint_avg_window=1` restores the previous behaviour (every single score
+competes, the cold start is saved first).
+
+The best score is the maximum of many noisy measurements and therefore
+optimistic (the winner's curse). Give the optimizer a holdout and report that
+number instead:
+
+```python
+opt = RLOptimizer(
+    agent=agent, pipeline=pipeline,
+    checkpoint_score_fn=lambda a: evaluate(a, seeds=range(1000, 1010)),   # selects
+    holdout_score_fn=lambda a: evaluate(a, seeds=range(5000, 5050)),      # reports, once
+)
+opt.run()
+print(opt.holdout_score)          # how good the returned policy is
+print(opt.selection_report)       # best selection score, expected luck in it, holdout gap
+```
+
+`selection_report["expected_inflation"]` estimates how much of the best
+selection score is luck. `checkpoint_select="lcb"` (opt-in) ranks checkpoints
+by a lower confidence bound instead of the mean, so a candidate needs a high
+and consistent window to win. See
+[How the best checkpoint is chosen](../reference/core/loop_controller.md#how-the-best-checkpoint-is-chosen).
+
 ## Avoiding unicorn checkpoints
 
-By default, "best" means the single episode with the highest raw
-`primary_score`. That's fine most of the time, but it has a failure mode
-worth knowing about: a lucky episode during early, high-entropy exploration
-- reward concentrated on one favorable step rather than earned consistently
-- can score higher than anything that follows, even once the policy is
-genuinely, durably better. That lucky episode ("unicorn") then becomes a
-permanent, unbeatable "best," because nothing revisits whether it was ever a
-reliable measurement in the first place.
+A lucky episode during early, high-entropy exploration - reward concentrated
+on one favorable step rather than earned consistently - is a narrow success
+that a mean of scores can still rank above a broader, genuinely better
+policy.
 
 Two opt-in `RLOptimizer` parameters address this:
 
@@ -122,9 +159,9 @@ just requires enough evidence that an improvement isn't purely this run's
 own noise, either because the measured noise is already small or because
 `checkpoint_confirm_window` consecutive evals corroborate it.
 
-Both are opt-in and default to the pre-existing behavior
-(`criteria_mode="none"`) so upgrading tensor-optix never silently changes
-what gets checkpointed in an existing project. See
+Both are opt-in (`criteria_mode="none"` by default). Confirmation adds its
+corroboration streak on top of the averaging lag; one of the two is usually
+enough, so with `checkpoint_confirmation` consider `checkpoint_avg_window=1`. See
 [BaseEvaluator](../reference/core/base_evaluator.md#measuring-good-as-more-than-one-number)
 and [LoopController](../reference/core/loop_controller.md#avoiding-unicorn-checkpoints)
 for the full mechanism and config surface.

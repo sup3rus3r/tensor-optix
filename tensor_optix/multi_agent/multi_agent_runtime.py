@@ -38,6 +38,7 @@ from typing import Any, Dict, Hashable, List, Optional
 from tensor_optix.core.convergence import ConvergenceMonitor, ConvergenceRegime, ConvergenceReport
 from tensor_optix.core.base_optimizer import BaseOptimizer
 from tensor_optix.core.checkpoint_registry import CheckpointRegistry
+from tensor_optix.core.checkpoint_selection import CheckpointSelector
 from tensor_optix.core.types import EvalMetrics, HyperparamSet, LoopState, PolicySnapshot
 
 from tensor_optix.multi_agent.self_play import (
@@ -77,13 +78,15 @@ class SeatResult:
     converged: bool
     windows_scored: int
     completed_episodes: int
-    best_score: Optional[float]
+    best_score: Optional[float]      # best selection score (see MultiAgentRunner)
     last_score: Optional[float]
     best_snapshot: Optional[PolicySnapshot]
     frozen_windows: int = 0        # windows this seat was played by a pool snapshot
     degradations: int = 0          # confirmed degradations
     rollbacks: int = 0             # of which restored the best checkpoint
     hyperparams: Optional[dict] = None   # the seat's hyperparameters at the end of the run
+    holdout_score: Optional[float] = None     # holdout_score_fn on the returned policy
+    selection_report: Optional[dict] = None   # CheckpointSelector.report() for this seat
 
 
 @dataclass
@@ -111,9 +114,12 @@ class _Seat:
         self.frozen_windows = 0
         self.degradations = 0
         self.rollbacks = 0
-        self.best_score: Optional[float] = None
+        self.best_score: Optional[float] = None       # best selection score
         self.last_score: Optional[float] = None
         self.best_snapshot: Optional[PolicySnapshot] = None
+        self.selector: Optional[CheckpointSelector] = None   # set by the runner
+        self.holdout_score: Optional[float] = None
+        self.selection_report: Optional[dict] = None
         self.windows_scored = 0
         self.converged = False
         self.completed_episodes = 0
@@ -233,6 +239,20 @@ class MultiAgentRunner:
         stop_when:             "all" | "any".
         stop_on_convergence:   False = only max_windows / stop() end the run.
         restore_best:          restore each seat's best snapshot at the end.
+        checkpoint_grace:      per seat, scored windows that cannot become the
+                               seat's best checkpoint (default 10).
+        checkpoint_avg_window: per seat, the best checkpoint is the highest mean
+                               of this many consecutive post-grace scores
+                               (default 5). A window is saved when that mean
+                               sets a new best and its own score is not below
+                               the previous best. 0 / 1 is the previous rule
+                               (every score competes, the first one wins).
+        checkpoint_select:     "mean" (default) or "lcb" (mean minus
+                               checkpoint_lcb_z standard errors).
+        holdout_score_fn:      optional Callable[[agent_id, agent], float],
+                               called once per seat after the end-of-run
+                               restore on data no checkpoint was selected on;
+                               reported in SeatResult, never used to decide.
         callbacks:             MultiAgentCallback-style objects.
     """
 
@@ -262,6 +282,11 @@ class MultiAgentRunner:
         restore_best: bool = True,
         callbacks: Optional[List[Any]] = None,
         convergence: Optional[Any] = None,
+        checkpoint_grace: int = 10,
+        checkpoint_avg_window: int = 5,
+        checkpoint_select: str = "mean",
+        checkpoint_lcb_z: float = 1.0,
+        holdout_score_fn: Optional[Any] = None,
     ) -> None:
         if score_window is not None or trend_window is not None or degradation_threshold is not None:
             warnings.warn(
@@ -272,6 +297,11 @@ class MultiAgentRunner:
             )
         if stop_when not in ("all", "any"):
             raise ValueError(f"stop_when must be 'all' or 'any', got {stop_when!r}")
+        # Validates the settings; each seat gets its own selector below.
+        self._selector_args = dict(grace=checkpoint_grace, avg_window=checkpoint_avg_window,
+                                   rule=checkpoint_select, lcb_z=checkpoint_lcb_z)
+        CheckpointSelector(**self._selector_args)
+        self._holdout_score_fn = holdout_score_fn
         self._pipeline = pipeline
         self._agents = agents
         self._improvement_margin = improvement_margin
@@ -333,6 +363,7 @@ class MultiAgentRunner:
                 aid, agent, monitor, registry,
                 optimizer=_resolve_optimizer(optimizer, aid, agent, len(agents)),
             )
+            self._seats[aid].selector = CheckpointSelector(**self._selector_args)
 
     # ------------------------------------------------------------------
     # Public API
@@ -434,6 +465,7 @@ class MultiAgentRunner:
             try:
                 if self._restore_best:
                     self._restore_best_weights()
+                self._finish_selection_reports()
             finally:
                 self._pipeline.teardown()
                 self._fire("on_run_stop", stop_reason)
@@ -455,6 +487,8 @@ class MultiAgentRunner:
                     degradations=seat.degradations,
                     rollbacks=seat.rollbacks,
                     hyperparams=dict(_hyperparams_of(seat.agent, windows_run).params),
+                    holdout_score=seat.holdout_score,
+                    selection_report=seat.selection_report,
                 )
                 for aid, seat in self._seats.items()
             },
@@ -485,6 +519,8 @@ class MultiAgentRunner:
             return True
         if seat.completed_episodes == 0 and seat.scored_before_first_episode:
             seat.best_score = None
+            # Scores on the old scale are not comparable: grace and average restart.
+            seat.selector.reset()
             seat.monitor.reset_scale()
         seat.completed_episodes += completed
         return True
@@ -494,14 +530,22 @@ class MultiAgentRunner:
         seat.last_score = score
         seat.windows_scored += 1
 
-        # --- checkpoint: raw score beats this seat's best ---
-        if seat.best_score is None or score > seat.best_score + self._improvement_margin:
-            seat.best_score = score
+        # --- checkpoint: same rule as LoopController -------------------
+        # No window in the seat's grace period can win; after it the seat's
+        # selection score is the mean of its last checkpoint_avg_window
+        # post-grace scores, and the window is saved when that mean beats the
+        # best and its own score is not below the best.
+        candidate = self._selection_candidate(seat, score)
+        if candidate is not None and (
+            seat.best_score is None or candidate > seat.best_score + self._improvement_margin
+        ):
+            seat.best_score = candidate
             if seat.registry is not None:
                 seat.best_snapshot = seat.registry.save(
-                    seat.agent, metrics, _hyperparams_of(seat.agent, window_id)
+                    seat.agent, metrics, _hyperparams_of(seat.agent, window_id),
+                    selection_score=candidate,
                 )
-            self._fire("on_improvement", seat.agent_id, seat.best_snapshot, score)
+            self._fire("on_improvement", seat.agent_id, seat.best_snapshot, candidate)
 
         seat.metrics_history.append(metrics)
         if len(seat.metrics_history) > _METRICS_HISTORY_LEN:
@@ -509,6 +553,12 @@ class MultiAgentRunner:
 
         self._update_convergence(seat, metrics, score, window_id)
         self._tune(seat)
+
+    def _selection_candidate(self, seat: _Seat, score: float) -> Optional[float]:
+        """Record one scored window for the seat; return the selection score it
+        may compete with, or None (grace period, average not full, or its own
+        score below the seat's best)."""
+        return seat.selector.observe(score, seat.best_score)
 
     def _update_convergence(self, seat: _Seat, metrics: EvalMetrics, score: float, window_id: int) -> None:
         probing = seat.optimizer is not None and bool(getattr(seat.optimizer, "is_probing", False))
@@ -570,7 +620,7 @@ class MultiAgentRunner:
                 "not rolling back a second time (window %d)", seat.agent_id, window_id,
             )
         elif can_roll_back:
-            seat.registry.load_best(seat.agent)
+            seat.registry.load(seat.agent, seat.best_snapshot)
             discard_rollout(seat.agent)
             seat.monitor.note_restored(at=float(seat.windows_scored))
             seat.restored_unrecovered = True
@@ -627,13 +677,29 @@ class MultiAgentRunner:
             return False
         return all(flags) if self._stop_when == "all" else any(flags)
 
+    def _finish_selection_reports(self) -> None:
+        """Per seat: holdout score (when holdout_score_fn is set) and the
+        selection report, on the policy the run returns."""
+        for aid, seat in self._seats.items():
+            if self._holdout_score_fn is not None:
+                try:
+                    seat.holdout_score = float(self._holdout_score_fn(aid, seat.agent))
+                except Exception as e:
+                    logger.warning("MultiAgentRunner: holdout_score_fn raised for seat %r: %s", aid, e)
+                    seat.holdout_score = None
+            report = seat.selector.report(seat.best_score, seat.holdout_score)
+            report["best_episode"] = None if seat.best_snapshot is None else seat.best_snapshot.episode_id
+            seat.selection_report = report
+
     def _restore_best_weights(self) -> None:
         for seat in self._seats.values():
+            # A seat with no best yet (run ended inside its grace period)
+            # keeps its current weights.
             if seat.registry is not None and seat.best_snapshot is not None:
-                seat.registry.load_best(seat.agent)
+                seat.registry.load(seat.agent, seat.best_snapshot)
                 logger.info(
-                    "MultiAgentRunner: seat %r restored to best snapshot (score=%.4f)",
-                    seat.agent_id, seat.best_snapshot.eval_metrics.primary_score,
+                    "MultiAgentRunner: seat %r restored to best snapshot (selection score=%.4f)",
+                    seat.agent_id, seat.best_snapshot.rank_score,
                 )
 
     def _fire(self, event: str, *args) -> None:

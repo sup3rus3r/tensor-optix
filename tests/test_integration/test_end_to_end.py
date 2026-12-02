@@ -40,6 +40,7 @@ def test_rl_optimizer_runs_to_completion(tmp_path):
         pipeline=pipeline,
         checkpoint_dir=str(tmp_path / "checkpoints"),
         max_episodes=5,
+        checkpoint_grace=0, checkpoint_avg_window=1,   # legacy checkpoint rule for a short run; see test_checkpoint_selection.py
     )
     opt.run()
     assert opt.best_snapshot is not None
@@ -54,6 +55,7 @@ def test_best_snapshot_score_is_float(tmp_path):
         pipeline=pipeline,
         checkpoint_dir=str(tmp_path / "checkpoints"),
         max_episodes=3,
+        checkpoint_grace=0, checkpoint_avg_window=1,   # legacy checkpoint rule for a short run; see test_checkpoint_selection.py
     )
     opt.run()
     assert isinstance(opt.best_snapshot.eval_metrics.primary_score, float)
@@ -72,6 +74,7 @@ def test_with_pbt_optimizer(tmp_path):
         optimizer=pbt,
         checkpoint_dir=str(tmp_path / "checkpoints"),
         max_episodes=5,
+        checkpoint_grace=0, checkpoint_avg_window=1,   # legacy checkpoint rule for a short run; see test_checkpoint_selection.py
     )
     opt.run()
     assert opt.best_snapshot is not None
@@ -94,6 +97,7 @@ def test_custom_evaluator(tmp_path):
         evaluator=TotalRewardEvaluator(),
         checkpoint_dir=str(tmp_path / "checkpoints"),
         max_episodes=4,
+        checkpoint_grace=0, checkpoint_avg_window=1,   # legacy checkpoint rule for a short run; see test_checkpoint_selection.py
     )
     opt.run()
     assert opt.best_snapshot is not None
@@ -117,6 +121,7 @@ def test_callbacks_fire(tmp_path):
         pipeline=pipeline,
         checkpoint_dir=str(tmp_path / "checkpoints"),
         max_episodes=4,
+        checkpoint_grace=0, checkpoint_avg_window=1,   # legacy checkpoint rule for a short run; see test_checkpoint_selection.py
         callbacks=[TrackingCallback()],
     )
     opt.run()

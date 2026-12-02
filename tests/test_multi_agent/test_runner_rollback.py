@@ -92,6 +92,10 @@ def _run(scripts, tmp_path, agents=None, **kw):
     kw.setdefault("optimizer", None)
     kw.setdefault("stop_on_convergence", False)
     kw.setdefault("restore_best", False)
+    # Short scripted runs: every scored window competes for best checkpoint
+    # (legacy rule); selection itself is covered in test_checkpoint_selection.
+    kw.setdefault("checkpoint_grace", 0)
+    kw.setdefault("checkpoint_avg_window", 1)
     runner = MultiAgentRunner(pipeline, agents, checkpoint_dir=str(tmp_path), **kw)
     return agents, runner.run()
 

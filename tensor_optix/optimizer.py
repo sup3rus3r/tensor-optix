@@ -99,6 +99,11 @@ class RLOptimizer:
         checkpoint_confirm_window: int = 3,
         checkpoint_noise_k: float = 2.0,
         min_completed_episodes_before_dormant: int = 10,
+        checkpoint_grace: int = 10,
+        checkpoint_avg_window: int = 5,
+        checkpoint_select: str = "mean",
+        checkpoint_lcb_z: float = 1.0,
+        holdout_score_fn=None,
         # ── Trial-level search (TrialOrchestrator) ────────────────────────
         agent_factory: Optional[Callable[[Dict[str, Any]], BaseAgent]] = None,
         pipeline_factory: Optional[Callable[[], BasePipeline]] = None,
@@ -162,6 +167,11 @@ class RLOptimizer:
             checkpoint_confirm_window=checkpoint_confirm_window,
             checkpoint_noise_k=checkpoint_noise_k,
             min_completed_episodes_before_dormant=min_completed_episodes_before_dormant,
+            checkpoint_grace=checkpoint_grace,
+            checkpoint_avg_window=checkpoint_avg_window,
+            checkpoint_select=checkpoint_select,
+            checkpoint_lcb_z=checkpoint_lcb_z,
+            holdout_score_fn=holdout_score_fn,
             checkpoint_dir=checkpoint_dir,
             max_snapshots=max_snapshots,
             rollback_on_degradation=rollback_on_degradation,
@@ -291,6 +301,11 @@ class RLOptimizer:
             checkpoint_confirm_window=kw["checkpoint_confirm_window"],
             checkpoint_noise_k=kw["checkpoint_noise_k"],
             min_completed_episodes_before_dormant=kw["min_completed_episodes_before_dormant"],
+            checkpoint_grace=kw["checkpoint_grace"],
+            checkpoint_avg_window=kw["checkpoint_avg_window"],
+            checkpoint_select=kw["checkpoint_select"],
+            checkpoint_lcb_z=kw["checkpoint_lcb_z"],
+            holdout_score_fn=kw["holdout_score_fn"],
         )
         return controller
 
@@ -400,3 +415,14 @@ class RLOptimizer:
     def best_snapshot(self) -> Optional[PolicySnapshot]:
         """Best known PolicySnapshot."""
         return self._controller.best_snapshot
+
+    @property
+    def holdout_score(self) -> Optional[float]:
+        """holdout_score_fn(agent) on the returned policy, or None."""
+        return self._controller.holdout_score
+
+    @property
+    def selection_report(self) -> Optional[dict]:
+        """Best selection score, estimated winner's-curse inflation and holdout
+        score for the last run (see LoopController.selection_report)."""
+        return self._controller.selection_report

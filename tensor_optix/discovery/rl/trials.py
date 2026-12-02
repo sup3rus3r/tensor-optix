@@ -143,8 +143,12 @@ def run_trial(factory: Callable[[], Any], variant: Variant, *, wrappers: Dict[st
                 from ...exploration.rnd import RNDPipeline
                 pipe = RNDPipeline(pipe, obs_dim=int(np.prod(env.observation_space.shape)))
             with tempfile.TemporaryDirectory(prefix="optix_discovery_rl_") as ckpt:
+                # Trials are short: keep the legacy best-checkpoint rule (every
+                # evaluation competes) so the comparison does not depend on how
+                # many evaluations a trial's budget happens to allow.
                 RLOptimizer(agent=agent, pipeline=pipe, optimizer=_build_noop_optimizer(),
-                            max_episodes=max(1, steps // window), checkpoint_dir=ckpt, verbose=False).run()
+                            max_episodes=max(1, steps // window), checkpoint_dir=ckpt, verbose=False,
+                            checkpoint_grace=0, checkpoint_avg_window=1).run()
             eval_env = E.make_wrapped(factory, w)
             traj: Optional[list] = [] if record else None
             rets = evaluate(agent, eval_env, eval_episodes, eval_seed_base, record=traj)

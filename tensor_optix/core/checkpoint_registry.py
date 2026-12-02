@@ -6,6 +6,15 @@ from typing import Optional, List
 from .types import PolicySnapshot, EvalMetrics, HyperparamSet
 
 
+def _rank(entry: dict) -> tuple:
+    """Manifest sort key: selection score (primary_score for entries written
+    without one), newest first on ties."""
+    score = entry.get("selection_score")
+    if score is None:
+        score = entry["primary_score"]
+    return (float(score), float(entry.get("timestamp", 0.0)))
+
+
 class CheckpointRegistry:
     """
     Manages policy snapshots on disk.
@@ -15,6 +24,12 @@ class CheckpointRegistry:
     - Load the best snapshot (for watchdog rollback, if configured)
     - Maintain a manifest of all snapshots with metadata
     - Prune old snapshots beyond max_snapshots
+
+    Ranking: snapshots are ranked by their selection score -- the score a
+    snapshot won best checkpoint with (LoopController stores the rolling mean
+    of recent checkpoint scores) -- falling back to primary_score for
+    snapshots saved without one, including manifests written by earlier
+    versions. Ties go to the newest snapshot.
 
     Directory structure:
         checkpoint_dir/
@@ -35,12 +50,20 @@ class CheckpointRegistry:
         agent,
         eval_metrics: EvalMetrics,
         hyperparams: HyperparamSet,
+        selection_score: Optional[float] = None,
     ) -> PolicySnapshot:
         """
         Save current agent weights + metadata as a new snapshot.
-        Automatically prunes oldest snapshots beyond max_snapshots.
+        Automatically prunes oldest snapshots beyond max_snapshots, never
+        the best-ranked one.
         Returns the created PolicySnapshot.
+
+        selection_score: the score this snapshot is ranked by (see the class
+            docstring). Defaults to eval_metrics.primary_score.
         """
+        if selection_score is None:
+            selection_score = eval_metrics.primary_score
+        selection_score = float(selection_score)
         snapshot_id = str(uuid.uuid4())[:8]
         snapshot_dir = os.path.join(self.checkpoint_dir, f"snapshot_{snapshot_id}")
         weights_path = os.path.join(snapshot_dir, "weights")
@@ -61,6 +84,7 @@ class CheckpointRegistry:
             weights_path=weights_path,
             episode_id=eval_metrics.episode_id,
             resumable_components=frozenset(resumable_components),
+            selection_score=selection_score,
         )
 
         metadata = {
@@ -68,6 +92,7 @@ class CheckpointRegistry:
             "episode_id": snapshot.episode_id,
             "timestamp": snapshot.timestamp,
             "primary_score": eval_metrics.primary_score,
+            "selection_score": selection_score,
             "metrics": eval_metrics.metrics,
             "hyperparams": hyperparams.params,
             "weights_path": weights_path,
@@ -81,6 +106,7 @@ class CheckpointRegistry:
             "snapshot_id": snapshot_id,
             "snapshot_dir": snapshot_dir,
             "primary_score": eval_metrics.primary_score,
+            "selection_score": selection_score,
             "episode_id": eval_metrics.episode_id,
             "timestamp": snapshot.timestamp,
         })
@@ -114,14 +140,14 @@ class CheckpointRegistry:
         if len(manifest) < 2:
             return self.load_best(agent)
 
-        best_score = max(e["primary_score"] for e in manifest)
+        best_score = max(_rank(e)[0] for e in manifest)
         threshold  = best_score * (1.0 - score_band) if best_score > 0 else best_score - abs(best_score) * score_band
 
         candidates = [
             e for e in manifest
-            if e["primary_score"] >= threshold
+            if _rank(e)[0] >= threshold
         ]
-        candidates.sort(key=lambda e: e["primary_score"], reverse=True)
+        candidates.sort(key=_rank, reverse=True)
         candidates = candidates[:top_k]
 
         # BaseAgent ships a no-op average_weights(); an agent that merely
@@ -150,13 +176,18 @@ class CheckpointRegistry:
             manifest = self._load_manifest()
             if not manifest:
                 return None
-            best_entry = max(manifest, key=lambda e: e["primary_score"])
+            best_entry = max(manifest, key=_rank)
             self._best = self._load_snapshot_from_dir(best_entry["snapshot_dir"])
 
         if self._best is not None:
-            load_fn = getattr(agent, "load_full_state", agent.load_weights)
-            load_fn(self._best.weights_path)
+            self.load(agent, self._best)
         return self._best
+
+    def load(self, agent, snapshot: PolicySnapshot) -> PolicySnapshot:
+        """Restore agent weights from this specific snapshot."""
+        load_fn = getattr(agent, "load_full_state", agent.load_weights)
+        load_fn(snapshot.weights_path)
+        return snapshot
 
     @property
     def best(self) -> Optional[PolicySnapshot]:
@@ -168,10 +199,15 @@ class CheckpointRegistry:
         if len(manifest) <= self.max_snapshots:
             return
 
-        # Sort by timestamp, keep newest max_snapshots
-        manifest.sort(key=lambda e: e["timestamp"])
-        to_remove = manifest[: len(manifest) - self.max_snapshots]
-        to_keep = manifest[len(manifest) - self.max_snapshots :]
+        # Keep the best-ranked snapshot plus the newest others, max_snapshots
+        # in all: the best must survive however many saves follow it.
+        best_entry = max(manifest, key=_rank)
+        others = sorted((e for e in manifest if e is not best_entry), key=lambda e: e["timestamp"])
+        n_remove = len(manifest) - self.max_snapshots
+        to_remove = others[:n_remove]
+        removed_ids = {e["snapshot_id"] for e in to_remove}
+        to_keep = [e for e in manifest if e["snapshot_id"] not in removed_ids]
+        to_keep.sort(key=lambda e: e["timestamp"])
 
         for entry in to_remove:
             snapshot_dir = entry["snapshot_dir"]
@@ -217,4 +253,5 @@ class CheckpointRegistry:
             episode_id=data["episode_id"],
             timestamp=data["timestamp"],
             resumable_components=frozenset(data.get("resumable_components", [])),
+            selection_score=data.get("selection_score"),
         )

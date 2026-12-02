@@ -120,6 +120,11 @@ class MultiAgentRunner:
         stop_when: str = "all",            # "all" | "any"
         stop_on_convergence: bool = True,
         restore_best: bool = True,
+        checkpoint_grace: int = 10,
+        checkpoint_avg_window: int = 5,
+        checkpoint_select: str = "mean",    # or "lcb"
+        checkpoint_lcb_z: float = 1.0,
+        holdout_score_fn=None,              # Callable[[agent_id, agent], float]
         callbacks: Optional[List[Any]] = None,
         convergence: Optional[Callable[[], ConvergenceMonitor]] = None,   # builds each seat's monitor
     ): ...
@@ -142,7 +147,12 @@ Each window, for every seat that took at least one step:
 
 1. `agent.learn(episode_data)`.
 2. The window is scored by `evaluator` (default: mean return of the episodes that completed in the window - the same default the single-agent loop uses).
-3. **Checkpoint.** If the score beats the seat's best by more than `improvement_margin`, the seat is saved to its own `CheckpointRegistry` under `<checkpoint_dir>/<agent_id>`. With `checkpoint_dir=None` best scores are still tracked but nothing is written or restored.
+3. **Checkpoint.** The same rule as `LoopController` ([How the best checkpoint is chosen](core/loop_controller.md#how-the-best-checkpoint-is-chosen)), per seat:
+   - none of a seat's first `checkpoint_grace` scored windows can win;
+   - after that, the seat's selection score is the mean of its last `checkpoint_avg_window` post-grace scores (or their lower confidence bound with `checkpoint_select="lcb"`);
+   - the window is saved to the seat's own `CheckpointRegistry` under `<checkpoint_dir>/<agent_id>` when that score beats the seat's best by more than `improvement_margin` and the window's own score is not below the best.
+
+   `checkpoint_grace=0, checkpoint_avg_window=1` is the previous rule. With `checkpoint_dir=None` best scores are still tracked but nothing is written or restored.
 4. **Convergence.** The score feeds the seat's own [`ConvergenceMonitor`](core/convergence.md). A seat that has made no new ground for `plateau_threshold` windows is `COOLING`. After `dormant_threshold` windows it is `DORMANT`, i.e. converged, unless a slow rise is still significant on the long timescale. New ground puts it back to `ACTIVE`; climbing back to its own peak does not. Every window is evaluated.
 
 A seat with no turn in a window is skipped entirely - not learned, not scored, and not counted toward its plateau counter.
@@ -160,7 +170,7 @@ A seat with no turn in a window is skipped entirely - not learned, not scored, a
 
 `stop_on_convergence=False` disables the first row. The default is `"all"` because in a competitive game one seat plateauing while its opponent still improves is not convergence.
 
-**Best-weight restore.** When the run ends (including on an exception) and `restore_best=True`, every seat with a checkpoint is restored to its best snapshot. In competitive games each seat's best score was achieved against the opponents *as they were at that time*, so restored seats can come from different stages of training; pass `restore_best=False` to keep the final, jointly trained weights - the best snapshots remain on disk and in the result.
+**Best-weight restore.** When the run ends (including on an exception) and `restore_best=True`, every seat with a checkpoint is restored to its best snapshot; a seat with no best yet (the run ended inside its grace period) keeps its current weights. With `holdout_score_fn`, each seat's returned policy is then scored once on held-out data (`SeatResult.holdout_score`), and `SeatResult.selection_report` holds the seat's best selection score, the estimated luck in it and the gap to the holdout. In competitive games each seat's best score was achieved against the opponents *as they were at that time*, so restored seats can come from different stages of training; pass `restore_best=False` to keep the final, jointly trained weights - the best snapshots remain on disk and in the result.
 
 ```python
 @dataclass
@@ -177,13 +187,15 @@ class SeatResult:
     converged: bool
     windows_scored: int
     completed_episodes: int
-    best_score: Optional[float]
+    best_score: Optional[float]        # best selection score
     last_score: Optional[float]
     best_snapshot: Optional[PolicySnapshot]
     frozen_windows: int                # windows played by a pool snapshot (self-play)
     degradations: int                  # confirmed degradations
     rollbacks: int                     # of which restored the best checkpoint
     hyperparams: Optional[dict]        # the seat's hyperparameters at the end of the run
+    holdout_score: Optional[float]     # holdout_score_fn on the returned policy
+    selection_report: Optional[dict]   # same fields as LoopController.selection_report
 ```
 
 `MultiAgentRunResult.pool_sizes` reports the number of self-play snapshots held per seat.

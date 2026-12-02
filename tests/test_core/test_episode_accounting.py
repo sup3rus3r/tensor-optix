@@ -97,7 +97,10 @@ def _controller(tmp_path, env, window_size, max_episodes, **kw):
         agent=agent, evaluator=TorchEvaluator(), optimizer=NoOpOptimizer(),
         pipeline=BatchPipeline(env, agent, window_size=window_size),
         checkpoint_registry=CheckpointRegistry(str(tmp_path)),
-        max_episodes=max_episodes, callbacks=[rec], **kw,
+        max_episodes=max_episodes, callbacks=[rec],
+        checkpoint_grace=kw.pop("checkpoint_grace", 0),          # legacy checkpoint rule for a short run; see test_checkpoint_selection.py
+        checkpoint_avg_window=kw.pop("checkpoint_avg_window", 1),
+        **kw,
     )
     return controller, rec
 
@@ -255,7 +258,8 @@ class TrackedSeatPipeline:
 
 def test_runner_skips_windows_without_finished_episode():
     runner = MultiAgentRunner(TrackedSeatPipeline(ep_len=5, n_windows=40), {"a": NullAgent()},
-                              stop_on_convergence=False)
+                              stop_on_convergence=False,
+                              checkpoint_grace=0, checkpoint_avg_window=1)   # legacy checkpoint rule for a short run; see test_checkpoint_selection.py
     result = runner.run()
     seat = result.seats["a"]
     assert seat.completed_episodes == 8
