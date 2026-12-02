@@ -336,6 +336,32 @@ class LoopController:
         )
         self._fire("on_selection_report", report)
 
+    def _score_with_validation(self, episode_id: int, episode_data, train_diagnostics) -> EvalMetrics:
+        """Score a training window; with a val_pipeline, also score one
+        validation episode and combine the two (primary_score = validation)."""
+        train_metrics = self._evaluator.score(episode_data, train_diagnostics)
+        train_metrics.episode_id = episode_id
+        if self._val_gen is None:
+            return train_metrics
+        val_episode = next(self._val_gen)
+        val_episode.episode_id = episode_id
+        val_metrics = self._evaluator.score_validation(val_episode)
+        # Val pipeline calls agent.act() to collect rollouts, which
+        # populates the on-policy rollout cache. That data must never
+        # be consumed by the next training learn() call. Clear it now.
+        if hasattr(self._agent, "reset_cache"):
+            self._agent.reset_cache()
+        eval_metrics = self._evaluator.combine(train_metrics, val_metrics)
+        eval_metrics.episode_id = episode_id
+        logger.debug(
+            "Episode %d: train=%.4f val=%.4f gap=%.4f",
+            episode_id,
+            train_metrics.primary_score,
+            val_metrics.primary_score,
+            train_metrics.primary_score - val_metrics.primary_score,
+        )
+        return eval_metrics
+
     def _cold_start(self) -> Optional[PolicySnapshot]:
         """
         Run episode 0 to establish the baseline.
@@ -347,8 +373,10 @@ class LoopController:
         episode_data.episode_id = 0
 
         train_diagnostics = self._agent.learn(episode_data)
-        eval_metrics = self._evaluator.score(episode_data, train_diagnostics)
-        eval_metrics.episode_id = 0
+        # Same basis as every later evaluation: with a val_pipeline, episode 0
+        # is scored on validation too, so the first checkpoint score, the
+        # monitor's first observation and the history are not training scores.
+        eval_metrics = self._score_with_validation(0, episode_data, train_diagnostics)
 
         breadths = episode_breadth(
             episode_data.rewards, episode_data.dones,
@@ -420,29 +448,7 @@ class LoopController:
 
             eval_due = self._scheduler.should_adapt(episode_id)
             if eval_due or self._observe_every_window:
-                train_metrics = self._evaluator.score(episode_data, train_diagnostics)
-                train_metrics.episode_id = episode_id
-
-                if self._val_gen is not None:
-                    val_episode = next(self._val_gen)
-                    val_episode.episode_id = episode_id
-                    val_metrics = self._evaluator.score_validation(val_episode)
-                    # Val pipeline calls agent.act() to collect rollouts, which
-                    # populates the on-policy rollout cache. That data must never
-                    # be consumed by the next training learn() call. Clear it now.
-                    if hasattr(self._agent, "reset_cache"):
-                        self._agent.reset_cache()
-                    eval_metrics = self._evaluator.combine(train_metrics, val_metrics)
-                    eval_metrics.episode_id = episode_id
-                    logger.debug(
-                        "Episode %d: train=%.4f val=%.4f gap=%.4f",
-                        episode_id,
-                        train_metrics.primary_score,
-                        val_metrics.primary_score,
-                        train_metrics.primary_score - val_metrics.primary_score,
-                    )
-                else:
-                    eval_metrics = train_metrics
+                eval_metrics = self._score_with_validation(episode_id, episode_data, train_diagnostics)
 
                 if not self._account_episodes(eval_metrics):
                     # No episode finished in this window, so there is no

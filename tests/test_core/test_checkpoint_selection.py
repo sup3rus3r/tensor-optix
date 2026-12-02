@@ -422,3 +422,36 @@ def test_multi_agent_holdout_and_report(tmp_path):
     assert seat.holdout_score == 14.0
     assert seat.selection_report["best_episode"] == 14
     assert seat.selection_report["selection_minus_holdout"] == pytest.approx(10.0 - 14.0)
+
+
+# ---------------------------------------------------------------------------
+# Cold start uses the validation pipeline like every later evaluation
+# ---------------------------------------------------------------------------
+
+def test_cold_start_is_scored_on_validation(tmp_path):
+    agent = StampAgent()
+    seen = []
+
+    class Spy:
+        def on_episode_end(self, episode_id, eval_metrics):
+            seen.append((episode_id, eval_metrics))
+
+    reset_calls = []
+    agent.reset_cache = lambda: reset_calls.append(1)
+    controller = LoopController(
+        agent=agent, evaluator=DummyEvaluator(), optimizer=BackoffOptimizer(),
+        pipeline=DummyPipeline(rewards_sequence=[[1.0]]),            # training windows score 1
+        val_pipeline=DummyPipeline(rewards_sequence=[[100.0]]),      # validation scores 100
+        checkpoint_registry=CheckpointRegistry(str(tmp_path / "ckpt")),
+        backoff_scheduler=BackoffScheduler(base_interval=1, backoff_factor=1.0,
+                                           plateau_threshold=500, dormant_threshold=1000),
+        max_episodes=3, callbacks=[Spy()],
+        checkpoint_grace=0, checkpoint_avg_window=1,
+    )
+    controller.run()
+    ep0 = dict(seen)[0]
+    assert ep0.primary_score == 100.0                                 # validation, not the training 1.0
+    assert ep0.metrics["train_score"] == 1.0 and ep0.metrics["val_score"] == 100.0
+    assert controller.best_snapshot.rank_score == 100.0
+    assert controller.monitor.peak in (None, 100.0)
+    assert len(reset_calls) == 3                                      # cache cleared after every val rollout
