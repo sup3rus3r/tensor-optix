@@ -132,6 +132,11 @@ def make_agent(
             "Install it with: pip install gymnasium"
         )
 
+    if algorithm in BANDIT_ALGORITHMS:
+        if neuroevo:
+            raise ValueError(f"{algorithm} is a contextual-bandit algorithm; neuroevo=True does not apply")
+        return _make_bandit(algorithm, obs_space, act_space, hidden_sizes, hyperparams, device)
+
     # ------------------------------------------------------------------
     # Validate observation space.
     #
@@ -297,6 +302,54 @@ def make_agent(
 # ---------------------------------------------------------------------------
 # Algorithm builders
 # ---------------------------------------------------------------------------
+
+# Contextual-bandit algorithms: one-step episodes, flat Box contexts.
+BANDIT_ALGORITHMS = ("LINUCB", "LINTS", "NEURAL_LINEAR")
+
+
+def _make_bandit(algorithm, obs_space, act_space, hidden_sizes, hyperparams, device):
+    from gymnasium.spaces import Box, Discrete
+    if not isinstance(obs_space, Box) or len(obs_space.shape) != 1:
+        raise NotImplementedError(
+            f"make_agent('{algorithm}') needs a flat 1-D Box context (observation) space; got "
+            f"{type(obs_space).__name__} {getattr(obs_space, 'shape', '')}. Build the agent manually."
+        )
+    context_dim = int(obs_space.shape[0])
+    if algorithm in ("LINUCB", "LINTS"):
+        if not isinstance(act_space, Discrete):
+            raise NotImplementedError(
+                f"{algorithm} chooses among discrete arms; the action space is {type(act_space).__name__}. "
+                "Use NEURAL_LINEAR for continuous actions."
+            )
+        if algorithm == "LINUCB":
+            from tensor_optix.algorithms.linucb import LinUCBAgent
+            agent = LinUCBAgent(context_dim, int(act_space.n))
+        else:
+            from tensor_optix.algorithms.linear_ts import LinearTSAgent
+            agent = LinearTSAgent(context_dim, int(act_space.n))
+    else:
+        from tensor_optix.algorithms.torch_neural_linear import TorchNeuralLinearAgent
+        if isinstance(act_space, Discrete):
+            agent = TorchNeuralLinearAgent(context_dim, n_arms=int(act_space.n),
+                                           hidden_sizes=tuple(hidden_sizes), device=device)
+        elif isinstance(act_space, Box) and len(act_space.shape) == 1:
+            agent = TorchNeuralLinearAgent(context_dim, action_low=act_space.low, action_high=act_space.high,
+                                           hidden_sizes=tuple(hidden_sizes), device=device)
+        else:
+            raise NotImplementedError(
+                f"NEURAL_LINEAR supports Discrete or 1-D Box actions; got {type(act_space).__name__} "
+                f"{getattr(act_space, 'shape', '')}."
+            )
+    if hyperparams is not None:
+        unknown = set(hyperparams.params) - set(agent.get_hyperparams().params)
+        if unknown:
+            raise ValueError(f"{algorithm} has no hyperparameters {sorted(unknown)}; "
+                             f"it has {sorted(agent.get_hyperparams().params)}")
+        merged = agent.get_hyperparams()
+        merged.params.update(hyperparams.params)
+        agent.set_hyperparams(merged)
+    return agent
+
 
 def _make_ppo(obs_dim, n_actions, framework, hidden_sizes, hyperparams, device, obs_space=None):
     """Build a PPO agent for discrete action spaces."""

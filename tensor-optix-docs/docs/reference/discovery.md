@@ -28,7 +28,7 @@ discover(data, target=None, *, kind="auto", task=None, groups=None, time=None, t
 | `column_names` | names for numpy columns |
 | `column_types` | `{column: type}` overrides; types: `numeric_continuous`, `numeric_discrete`, `boolean`, `categorical_low`, `categorical_high`, `datetime`, `identifier`, `text`, `embedded_number`, `constant`, `url`, `list` |
 | `metric` | force the comparison metric (`auc`, `macro_auc`, `accuracy`, `balanced_accuracy`, `macro_f1`, `log_loss`, `brier`, `rmse`, `mae`, `r2`, `poisson_deviance`) |
-| `families` | restrict candidates: `linear`, `naive_bayes`, `knn`, `mlp` (torch), `lightgbm`, `xgboost`, `gbdt` (native; default only without LightGBM / XGBoost); for environments `ppo`, `dqn`, `sac`, `td3` |
+| `families` | restrict candidates: `linear`, `naive_bayes`, `knn`, `mlp` (torch), `lightgbm`, `xgboost`, `gbdt` (native; default only without LightGBM / XGBoost); for environments `ppo`, `dqn`, `sac`, `td3`, and on contextual-bandit environments also `linucb`, `lints`, `neural_linear` |
 | `budget` | `Budget`; default `Budget.default_for_rows(n_rows)` |
 | `decisions` | `{finding_id: "accept" \| "reject" \| Decision}`, typically `report.decisions()` |
 | `seed` | reproducibility seed |
@@ -118,7 +118,7 @@ Applies the findings whose decision is **accepted**. Raises `PendingCriticalFind
 | `fit(env_or_factory, *, max_episodes=None, checkpoint_dir=None, agent_kwargs=None, **rl_kwargs)` | trains with `RLOptimizer` (convergence stopping, online tuning); returns `(agent, run)` |
 | `describe()` | |
 
-Environment findings use the `env` category: `env.spaces`, `env.sparse_reward`, `env.reward_scale`, `env.obs_scale`, `env.action_rescale` (`wrap_action_rescale`, applied in trials), `env.unbounded_actions`, `env.determinism`, `env.partial_observability`; validated variants: `rl.obs_normalize` (`wrap_obs_normalize`), `rl.rnd` (`add_rnd`), `rl.recurrent` (`use_recurrent`).
+Environment findings use the `env` category: `env.spaces`, `env.sparse_reward`, `env.reward_scale`, `env.obs_scale`, `env.action_rescale` (`wrap_action_rescale`, applied in trials), `env.unbounded_actions`, `env.determinism`, `env.partial_observability`, `env.contextual_bandit` (every episode is one decision; bandit families are added); validated variants: `rl.obs_normalize` (`wrap_obs_normalize`), `rl.rnd` (`add_rnd`), `rl.recurrent` (`use_recurrent`).
 
 ## Expression findings
 

@@ -183,6 +183,22 @@ All agents implement `BaseAgent` and are interchangeable with `RLOptimizer`.
 
 `TFPPOAgent`, `TFGaussianPPOAgent`, `TFDQNAgent`, `TFSACAgent`, `TFTDDAgent`
 
+### Contextual bandits
+
+One-decision problems (context, action, reward). Built with `make_agent("LINUCB" | "LINTS" | "NEURAL_LINEAR", env)`.
+
+| Agent | Algorithm | Action Space |
+|---|---|---|
+| `LinUCBAgent` | LinUCB (numpy) | Discrete |
+| `LinearTSAgent` | Linear Thompson sampling, learned noise scale (numpy) | Discrete |
+| `TorchNeuralLinearAgent` | Neural reward model + Thompson sampling on its last layer | Discrete or continuous |
+
+Bandit agents also learn from logged decisions (`agent.fit_logged(LoggedBanditData(...))`), and
+`tensor_optix.bandits.estimate` evaluates a policy offline on logged data (IPS, SNIPS, direct method,
+doubly robust; kernel versions for continuous actions) with confidence intervals and overlap
+diagnostics. Discovery recognises a bandit environment and compares these with the RL baselines. See
+[Contextual bandits](https://sup3rus3r.github.io/tensor-optix/guides/contextual-bandits/).
+
 ### JAX/Flax
 
 `FlaxPPOAgent`

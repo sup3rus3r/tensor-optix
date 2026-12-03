@@ -32,12 +32,15 @@ from ..stats.compare import default_rope, holm, rope_verdict
 from ..stats.intervals import t_interval
 from . import env as E
 from .probes import probe_env
-from .trials import TrialResult, Variant, run_trial
+from .trials import BANDIT, TrialResult, Variant, run_trial
 
 BASE_SEEDS = 3
 MAX_SEEDS = 5
 EVAL_EPISODES = 10
-SIMPLICITY = {"PPO": 1, "DQN": 2, "SAC": 2, "TD3": 3, "RAINBOW": 3, "RECURRENT_PPO": 4}
+SIMPLICITY = {"LINUCB": 0, "LINTS": 0, "PPO": 1, "DQN": 2, "SAC": 2, "NEURAL_LINEAR": 2, "TD3": 3,
+              "RAINBOW": 3, "RECURRENT_PPO": 4}
+BANDIT_EVAL_DECISIONS = 1000     # evaluation episodes on a contextual bandit (one decision each)
+BANDIT_WINDOW = 64               # decisions per learning step for bandit algorithms
 ON_POLICY = ("PPO", "RECURRENT_PPO")
 
 
@@ -50,6 +53,8 @@ def _rank(v: Variant) -> float:
 
 
 def _window(algorithm: str, mean_len: Optional[float], steps: int) -> int:
+    if algorithm in BANDIT:
+        return int(max(1, min(BANDIT_WINDOW, steps // 4)))
     k = 4.0 if algorithm in ON_POLICY else 1.0
     w = int(np.clip(k * (mean_len or 200.0), 512, 8192))
     return int(max(64, min(w, steps // 4)))
@@ -190,20 +195,26 @@ def discover_rl(env: Any, *, families: Optional[Sequence[str]] = None, budget: O
         wrappers["action_rescale"] = rescale.suggested_action.params
 
     discrete = facts["action"]["type"] == "Discrete"
-    base = ["PPO", "DQN"] if discrete else ["SAC", "TD3", "PPO"]
+    bandit = bool(facts.get("bandit"))
+    if bandit:
+        options = ["LINUCB", "LINTS", "NEURAL_LINEAR", "PPO", "DQN"] if discrete else ["NEURAL_LINEAR", "SAC", "TD3", "PPO"]
+        eval_episodes = max(int(eval_episodes), BANDIT_EVAL_DECISIONS)
+    else:
+        options = ["PPO", "DQN"] if discrete else ["SAC", "TD3", "PPO"]
+    base = list(options)
     if families is not None:
         want = {f.upper() for f in families}
         base = [a for a in base if a in want]
         if not base:
-            raise ValueError(f"none of {sorted(want)} applies to this action space; options: "
-                             f"{['PPO', 'DQN'] if discrete else ['SAC', 'TD3', 'PPO']}")
-    planned_variants = int(bool(facts.get("obs_badly_scaled"))) + int(bool(facts.get("sparse"))) + \
-        int(bool(facts.get("pomdp") and discrete))
+            raise ValueError(f"none of {sorted(want)} applies to this environment; options: {options}")
+    # RND and recurrent policies need multi-step episodes; on a bandit only observation scaling applies.
+    planned_variants = int(bool(facts.get("obs_badly_scaled"))) + int(bool(facts.get("sparse") and not bandit)) + \
+        int(bool(facts.get("pomdp") and discrete and not bandit))
     remaining = (budget.env_steps or 200_000) - ledger.env_steps
     # budget split: every planned trial plus a reserve for refinement (up to MAX_SEEDS - BASE_SEEDS extra
     # seeds for the leader and one runner-up)
     reserve_trials = 2 * (MAX_SEEDS - BASE_SEEDS)
-    if expressions:
+    if expressions and not bandit:
         # expression discovery: one rollout trial + fresh seeds for the base and each finalist
         from .expr_stage import CONFIRM_SEEDS, MAX_FINALISTS
         reserve_trials += 1 + CONFIRM_SEEDS * (1 + MAX_FINALISTS)
@@ -234,11 +245,11 @@ def discover_rl(env: Any, *, families: Optional[Sequence[str]] = None, budget: O
             v = Variant(lv.algorithm, obs_normalize=True)
             runner.run(v, seeds)
             variant_tests.append((v.key, lead, "obs_normalize"))
-        if facts.get("sparse"):
+        if facts.get("sparse") and not bandit:
             v = Variant(lv.algorithm, rnd=True)
             runner.run(v, seeds)
             variant_tests.append((v.key, lead, "rnd"))
-        if facts.get("pomdp") and discrete:
+        if facts.get("pomdp") and discrete and not bandit:
             v = Variant("RECURRENT_PPO")
             runner.run(v, seeds)
             ppo = Variant("PPO").key
@@ -308,7 +319,10 @@ def discover_rl(env: Any, *, families: Optional[Sequence[str]] = None, budget: O
             suggested_action=act, default_applied=False))
 
     # ---- expression discovery (opt-in): cheap screen on rollouts, confirmation with fresh RL seeds
-    if expressions and rec.family is not None:
+    if expressions and bandit:
+        limitations.append("Expression discovery was not run: it builds features from observation history, "
+                           "and a contextual bandit's episodes have none (one decision each).")
+    if expressions and rec.family is not None and not bandit:
         from .expr_stage import rl_expression_discovery
         _log(verbose, "expression discovery")
         lv = runner.variants[rec.family]
@@ -330,6 +344,10 @@ def discover_rl(env: Any, *, families: Optional[Sequence[str]] = None, budget: O
     limitations.append(f"Each trial trains for {steps:,} steps with the algorithm's default hyperparameters "
                        f"(networks {64}x{64}, no online tuning); longer training or tuning can change the "
                        "ranking, especially for off-policy methods that learn slowly at first.")
+    if bandit:
+        limitations.append(f"Contextual bandit: each trial is evaluated on {eval_episodes} fresh decisions with "
+                           "the agent's own (exploring) policy; bandit agents are evaluated with their final "
+                           "statistics, the RL baselines with their best checkpoint.")
     plan = _plan(rec, list(ap.applied), wrappers)
     sections["trials"] = {"steps_per_trial": steps, "seeds_used": sorted({t.seed for ts in runner.trials.values()
                                                                           for t in ts}),

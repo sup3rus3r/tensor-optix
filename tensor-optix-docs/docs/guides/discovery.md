@@ -214,6 +214,8 @@ What it does:
 4. **Adds seeds** while the leader cannot be separated from another algorithm (up to 5).
 5. **Recommends** with the same rule as for datasets, on mean evaluation return; the practical threshold is 5% of the gap between the random policy and the leader.
 
+When every random-policy episode is a single decision, the environment is a **contextual bandit**: discovery says so, adds the bandit algorithms (LinUCB, linear Thompson sampling, NeuralLinear) to the comparison, evaluates each trial on at least 1000 decisions, and skips the variants that need multi-step episodes. See [Contextual bandits](contextual-bandits.md).
+
 Actions of continuous-control environments are rescaled to `[-1, 1]` in the trials when their bounds differ (tanh-squashed policies emit that range); the `env.action_rescale` finding records it.
 
 ```python
@@ -228,6 +230,7 @@ The default budget is `Budget(time_s=900, env_steps=200_000)`. Trial results des
 
 - Multi-agent (PettingZoo) environments are profiled but algorithms are not compared.
 - Image and dict observations are profiled but not trialled.
+- Logged bandit data (no environment): train with `fit_logged` and compare policies with off-policy evaluation ([Contextual bandits](contextual-bandits.md)).
 - Unsupervised data (no target).
 
 See [Discovery statistics](discovery-statistics.md) for exactly how each test and comparison works, and the [reference](../reference/discovery.md) for the full API.

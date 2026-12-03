@@ -77,7 +77,10 @@ def _recurrent_agent(env, hidden: int = 64):
                                   optimizer=torch.optim.Adam(params, lr=3e-4), hyperparams=hp, device="cpu")
 
 
-VALID = {"Discrete": ("PPO", "DQN", "RAINBOW", "RECURRENT_PPO"), "Box": ("SAC", "TD3", "PPO")}
+VALID = {"Discrete": ("PPO", "DQN", "RAINBOW", "RECURRENT_PPO", "LINUCB", "LINTS", "NEURAL_LINEAR"),
+         "Box": ("SAC", "TD3", "PPO", "NEURAL_LINEAR")}
+# Contextual-bandit algorithms (one-step episodes).
+BANDIT = ("LINUCB", "LINTS", "NEURAL_LINEAR")
 
 
 def make_trial_agent(variant: Variant, env, hidden=TRIAL_HIDDEN):
@@ -142,13 +145,25 @@ def run_trial(factory: Callable[[], Any], variant: Variant, *, wrappers: Dict[st
             if variant.rnd:
                 from ...exploration.rnd import RNDPipeline
                 pipe = RNDPipeline(pipe, obs_dim=int(np.prod(env.observation_space.shape)))
-            with tempfile.TemporaryDirectory(prefix="optix_discovery_rl_") as ckpt:
-                # Trials are short: keep the legacy best-checkpoint rule (every
-                # evaluation competes) so the comparison does not depend on how
-                # many evaluations a trial's budget happens to allow.
-                RLOptimizer(agent=agent, pipeline=pipe, optimizer=_build_noop_optimizer(),
-                            max_episodes=max(1, steps // window), checkpoint_dir=ckpt, verbose=False,
-                            checkpoint_grace=0, checkpoint_avg_window=1).run()
+            if variant.algorithm in BANDIT:
+                # A bandit's statistics only accumulate: train for the budget and
+                # evaluate the final agent (restoring an earlier checkpoint would
+                # discard decisions it has already learned from).
+                pipe.setup()
+                windows = pipe.episodes()
+                try:
+                    for _ in range(max(1, steps // window)):
+                        agent.learn(next(windows))
+                finally:
+                    pipe.teardown()
+            else:
+                with tempfile.TemporaryDirectory(prefix="optix_discovery_rl_") as ckpt:
+                    # Trials are short: keep the legacy best-checkpoint rule (every
+                    # evaluation competes) so the comparison does not depend on how
+                    # many evaluations a trial's budget happens to allow.
+                    RLOptimizer(agent=agent, pipeline=pipe, optimizer=_build_noop_optimizer(),
+                                max_episodes=max(1, steps // window), checkpoint_dir=ckpt, verbose=False,
+                                checkpoint_grace=0, checkpoint_avg_window=1).run()
             eval_env = E.make_wrapped(factory, w)
             traj: Optional[list] = [] if record else None
             rets = evaluate(agent, eval_env, eval_episodes, eval_seed_base, record=traj)

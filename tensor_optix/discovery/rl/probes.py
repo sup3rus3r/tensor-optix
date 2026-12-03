@@ -26,6 +26,7 @@ from ..findings import Action, Category, Evidence, Finding, Severity
 from . import env as E
 
 SPARSE_STEP_FRACTION = 0.01
+BANDIT_MIN_EPISODES = 50
 OBS_SCALE_LIMIT = 10.0
 OBS_SPREAD_RATIO = 100.0
 REWARD_SCALE_LIMIT = 1000.0
@@ -287,6 +288,20 @@ def probe_env(factory, probe_env_inst, *, steps: int, seed: int) -> Tuple[Dict[s
                 confidence="high", confidence_basis="action space bounds",
                 suggested_action=Action("wrap_action_rescale", {"low": low.tolist(), "high": high.tolist()}),
                 default_applied=True))
+    # contextual bandit: every episode is one decision that ends the episode
+    n_eps = len(lens)
+    facts["bandit"] = bool(n_eps >= BANDIT_MIN_EPISODES and np.all(lens == 1) and not np.any(ro["truncated"]))
+    rollout_sec["contextual_bandit"] = facts["bandit"]
+    if facts["bandit"]:
+        findings.append(Finding(
+            id="env.contextual_bandit", category=Category.ENV, severity=Severity.INFO,
+            statement=(f"Every one of {n_eps} random-policy episodes was a single decision ending the episode: "
+                       "this is a contextual bandit (no future rewards to plan for). Bandit algorithms "
+                       "(LinUCB, linear Thompson sampling, NeuralLinear) are compared with the RL baselines, "
+                       "and evaluation uses many more episodes because each is one decision."),
+            evidence=(Evidence(test="episode_lengths", statistic=1.0, n=n_eps,
+                               details={"all_terminated": True}),),
+            confidence="high", confidence_basis=f"{n_eps} random-policy episodes"))
     # determinism
     det = determinism(factory, seed)
     rollout_sec["deterministic"] = det
@@ -299,8 +314,8 @@ def probe_env(factory, probe_env_inst, *, steps: int, seed: int) -> Tuple[Dict[s
                        "evaluation uses several episodes per trial."),
             evidence=(Evidence(test="replay_same_seed", statistic=float(det)),),
             confidence="high", confidence_basis="two replays of the same seeded action sequence"))
-    # partial observability
-    if flat and ro["obs"] is not None:
+    # partial observability (not defined for one-step episodes: there is no next state)
+    if flat and ro["obs"] is not None and not facts["bandit"]:
         hg = history_gain(ro, seed)
         rollout_sec["history_gain"] = hg
         if hg is not None and hg["interval"][0] > HISTORY_GAIN_MIN and hg["p"] < 0.01:

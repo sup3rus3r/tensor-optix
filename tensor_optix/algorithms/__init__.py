@@ -15,3 +15,14 @@ try:
     __all__ += ["TorchPPOAgent", "TorchDQNAgent", "TorchSACAgent", "TorchGaussianPPOAgent"]
 except (ImportError, RuntimeError):
     pass
+
+# Contextual bandits: the linear agents are numpy-only; NeuralLinear needs torch.
+from .linucb import LinUCBAgent
+from .linear_ts import LinearTSAgent
+__all__ += ["LinUCBAgent", "LinearTSAgent"]
+try:
+    import torch as _torch  # noqa: F401
+    from .torch_neural_linear import TorchNeuralLinearAgent
+    __all__ += ["TorchNeuralLinearAgent"]
+except ImportError:
+    pass
