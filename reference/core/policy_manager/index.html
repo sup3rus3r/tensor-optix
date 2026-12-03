@@ -72,6 +72,8 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../../guides/multi-agent/">Multi-agent training (PettingZoo)</a>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../guides/contextual-bandits/">Contextual bandits</a>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../../guides/ml-mode/">Train any PyTorch model (legacy ML mode)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../../guides/neuroevo/">Build a neuroevo agent</a>
@@ -180,6 +182,8 @@
                   <li class="toctree-l1"><a class="reference internal" href="../../factory/">make_agent (factory)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../algorithms/">Algorithms</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../bandits/">Contextual bandits</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../pipelines/">Pipelines</a>
                   </li>
@@ -400,7 +404,8 @@ def set_regime(self, regime: str) -&gt; None:
     &quot;&quot;&quot;
     Called when the loop enters DORMANT state.
 
-    Compares current_score against the best checkpoint in the registry.
+    Compares current_score against the best checkpoint in the registry
+    (its selection score; primary_score for snapshots saved without one).
     - If current &lt; best: loads best weights into agent. Returns True.
     - If current &gt;= best: no-op. Returns False.
     &quot;&quot;&quot;
@@ -410,9 +415,11 @@ def spawn_variant(
     agent_shell: BaseAgent,
     noise_scale: float = 0.01,
     mutation_fn: Optional[Callable[[BaseAgent], None]] = None,
+    snapshot: Optional[PolicySnapshot] = None,
 ) -&gt; BaseAgent:
     &quot;&quot;&quot;
-    Clone best checkpoint into agent_shell and apply mutation.
+    Clone best checkpoint (or `snapshot` when given) into agent_shell and
+    apply mutation.
 
     Loads the best known weights into agent_shell, then perturbs its
     hyperparameters with multiplicative Gaussian noise. If mutation_fn
@@ -425,6 +432,13 @@ def spawn_variant(
     Returns agent_shell (mutated in place, also returned for chaining).
     &quot;&quot;&quot;
 </code></pre>
+<p><strong>With a LoopController.</strong> <code>PolicyManagerCallback</code> follows the loop's own
+best snapshot (<code>on_improvement</code>) and selection score (<code>on_selection_score</code>).
+On DORMANT it restores that snapshot only when the current selection score
+is below the best's, and spawned variants clone it - never a snapshot another
+run left in the same directory. Before any checkpoint has become best (the
+loop's grace period) it neither rolls back nor spawns. Drivers that do not
+report selection scores keep the <code>evolve()</code> behaviour below.</p>
 <p><code>evolve()</code>'s rollback target is <code>self._registry.best</code>, which <code>CheckpointRegistry</code>
 only ever updates via the caller's own accept decision - see
 <a href="../checkpoint_registry/">CheckpointRegistry</a>. When <code>LoopController</code> is

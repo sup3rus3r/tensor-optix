@@ -90,6 +90,8 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../guides/multi-agent/">Multi-agent training (PettingZoo)</a>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/contextual-bandits/">Contextual bandits</a>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../guides/ml-mode/">Train any PyTorch model (legacy ML mode)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../guides/neuroevo/">Build a neuroevo agent</a>
@@ -174,6 +176,8 @@
                   <li class="toctree-l1"><a class="reference internal" href="../../reference/factory/">make_agent (factory)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../reference/algorithms/">Algorithms</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../reference/bandits/">Contextual bandits</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../reference/pipelines/">Pipelines</a>
                   </li>
@@ -311,14 +315,9 @@
 </ul>
 <h2 id="checkpointing-is-validation-only">Checkpointing is validation-only</h2>
 <p>When a <code>val_pipeline</code> is configured, <code>primary_score</code> is the <strong>validation</strong> score, not the training score. The training score can keep climbing while validation degrades - that's overfitting, and the loop is built to act on it rather than reward it.</p>
-<p><code>run()</code> always restores the best known checkpoint before returning, regardless of how the loop ended (convergence, <code>stop()</code>, or <code>max_episodes</code>). Pass <code>checkpoint_score_fn</code> to drive checkpoint <em>selection</em> from an independent, deterministic external evaluation instead of the noisy training-window mean.</p>
-<p>By default, "best" is the single episode with the highest <code>primary_score</code> -
-a raw point comparison. That's fine most of the time, but a lucky episode
-(reward concentrated on one favorable step, not earned consistently) can
-score higher than anything a genuinely better policy produces later, and
-become a permanent, unbeatable "best." <code>criteria_mode</code> and
-<code>checkpoint_confirmation</code> (both opt-in, off by default) widen the
-measurement and require corroboration before trusting an improvement - see
+<p><code>run()</code> restores the best checkpoint before returning, regardless of how the loop ended (convergence, <code>stop()</code>, or <code>max_episodes</code>). Pass <code>checkpoint_score_fn</code> to drive checkpoint <em>selection</em> from an independent, deterministic external evaluation instead of the noisy training-window mean.</p>
+<p>"Best" is not a single lucky score. No evaluation in the first <code>checkpoint_grace</code> (10) can win, the cold-start baseline included, and after that checkpoints compete on the mean of the last <code>checkpoint_avg_window</code> (5) checkpoint scores. A run that ends before any checkpoint qualifies keeps its current weights. The best score is still the maximum of noisy measurements, so it is optimistic: report performance from an evaluation the checkpoint was not selected on. See <a href="../../reference/core/loop_controller/#how-the-best-checkpoint-is-chosen">How the best checkpoint is chosen</a>.</p>
+<p>A lucky episode with reward concentrated on one favorable step (a narrow success) is a separate problem. <code>criteria_mode</code> and <code>checkpoint_confirmation</code> (both opt-in) widen the measurement and require corroboration before trusting an improvement - see
 <a href="../../guides/train-rl-agent/#avoiding-unicorn-checkpoints">Avoiding unicorn checkpoints</a>.</p>
 <h2 id="on-policy-vs-off-policy-rollback">On-policy vs. off-policy rollback</h2>
 <p><code>BaseAgent.is_on_policy</code> (default <code>True</code>) tells the loop whether rollback is safe:</p>

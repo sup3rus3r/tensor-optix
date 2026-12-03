@@ -72,6 +72,8 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../guides/multi-agent/">Multi-agent training (PettingZoo)</a>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/contextual-bandits/">Contextual bandits</a>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../guides/ml-mode/">Train any PyTorch model (legacy ML mode)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../guides/neuroevo/">Build a neuroevo agent</a>
@@ -170,6 +172,8 @@
     <li class="toctree-l2"><a class="reference internal" href="#auto-selection">Auto-selection</a>
     </li>
     </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../bandits/">Contextual bandits</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../pipelines/">Pipelines</a>
                   </li>
@@ -317,6 +321,7 @@
 <li><strong>Parallel envs</strong>: every built-in agent except <code>TorchRecurrentPPOAgent</code> accepts <code>VectorBatchPipeline</code> windows - PPO agents run GAE per env, off-policy agents build replay transitions per env (see <a href="../pipelines/#vectorbatchpipeline">Pipelines</a>).</li>
 <li><strong>Replay transitions</strong>: off-policy agents store <code>(s_t, a_t, r_t, s_{t+1}, done_t)</code> for consecutive steps of the same env. The last step of each env in a window is paired with <code>final_obs</code> (mid-episode) or stored with <code>done=1</code> (terminated). <code>done</code> is <code>terminated</code> only: a step cut by a time limit is stored with <code>done=0</code> and <code>s_{t+1}</code> = the observation at the cutoff, so its target bootstraps; n-step returns stop at every episode end and bootstrap a cut episode with <code>gamma**k * V(cutoff state)</code> for the <code>k</code> steps taken.</li>
 <li><strong>Time limits are not terminations</strong>: every agent zeroes the future value only on <code>terminated</code>. On <code>truncated</code> (a time limit) PPO-family agents, <code>RecurrentGraphAgent</code>/<code>GraphAgent</code> and V-trace bootstrap from V of the observation at the cutoff, which pipelines record in <code>EpisodeData.truncation_obs</code>; the advantage/trace still stops at the episode boundary. A truncated step with no recorded observation (<code>LivePipeline</code>, custom pipelines, <code>make_agent(neuroevo=True)</code>'s SAC) is treated as terminal, with a one-time warning.</li>
+<li><strong>Contextual bandits</strong>: <code>LinUCBAgent</code>, <code>LinearTSAgent</code> (numpy) and <code>TorchNeuralLinearAgent</code> (discrete or continuous actions) learn from one-step episodes and logged data - see <a href="../bandits/">Contextual bandits</a>.</li>
 <li><strong><code>is_on_policy</code></strong>: <code>True</code> for the PPO family (default), <code>False</code> for DQN/Rainbow/SAC/TD3 - see <a href="../core/base_agent/">BaseAgent</a> for why this matters to rollback.</li>
 </ul>
 <h2 id="auto-selection">Auto-selection</h2>
@@ -326,7 +331,7 @@
           </div><footer>
     <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
         <a href="../factory/" class="btn btn-neutral float-left" title="make_agent (factory)"><span class="icon icon-circle-arrow-left"></span> Previous</a>
-        <a href="../pipelines/" class="btn btn-neutral float-right" title="Pipelines">Next <span class="icon icon-circle-arrow-right"></span></a>
+        <a href="../bandits/" class="btn btn-neutral float-right" title="Contextual bandits">Next <span class="icon icon-circle-arrow-right"></span></a>
     </div>
 
   <hr/>
@@ -356,7 +361,7 @@
       <span><a href="../factory/" style="color: #fcfcfc">&laquo; Previous</a></span>
     
     
-      <span><a href="../pipelines/" style="color: #fcfcfc">Next &raquo;</a></span>
+      <span><a href="../bandits/" style="color: #fcfcfc">Next &raquo;</a></span>
     
   </span>
 </div>

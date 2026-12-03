@@ -72,6 +72,8 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../multi-agent/">Multi-agent training (PettingZoo)</a>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../contextual-bandits/">Contextual bandits</a>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" href="../ml-mode/">Train any PyTorch model (legacy ML mode)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../neuroevo/">Build a neuroevo agent</a>
@@ -182,6 +184,8 @@
                   <li class="toctree-l1"><a class="reference internal" href="../../reference/factory/">make_agent (factory)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../reference/algorithms/">Algorithms</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../reference/bandits/">Contextual bandits</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../reference/pipelines/">Pipelines</a>
                   </li>
@@ -538,6 +542,7 @@ report.to_html(&quot;discovery.html&quot;)
 <li><strong>Adds seeds</strong> while the leader cannot be separated from another algorithm (up to 5).</li>
 <li><strong>Recommends</strong> with the same rule as for datasets, on mean evaluation return; the practical threshold is 5% of the gap between the random policy and the leader.</li>
 </ol>
+<p>When every random-policy episode is a single decision, the environment is a <strong>contextual bandit</strong>: discovery says so, adds the bandit algorithms (LinUCB, linear Thompson sampling, NeuralLinear) to the comparison, evaluates each trial on at least 1000 decisions, and skips the variants that need multi-step episodes. See <a href="../contextual-bandits/">Contextual bandits</a>.</p>
 <p>Actions of continuous-control environments are rescaled to <code>[-1, 1]</code> in the trials when their bounds differ (tanh-squashed policies emit that range); the <code>env.action_rescale</code> finding records it.</p>
 <pre><code class="language-python">report.accept(&quot;env.action_rescale&quot;)
 solution = report.build()                  # RLSolution: algorithm + accepted wrappers / add-ons
@@ -548,6 +553,7 @@ agent, run = solution.fit(gym.make(&quot;Pendulum-v1&quot;))   # full training: 
 <ul>
 <li>Multi-agent (PettingZoo) environments are profiled but algorithms are not compared.</li>
 <li>Image and dict observations are profiled but not trialled.</li>
+<li>Logged bandit data (no environment): train with <code>fit_logged</code> and compare policies with off-policy evaluation (<a href="../contextual-bandits/">Contextual bandits</a>).</li>
 <li>Unsupervised data (no target).</li>
 </ul>
 <p>See <a href="../discovery-statistics/">Discovery statistics</a> for exactly how each test and comparison works, and the <a href="../../reference/discovery/">reference</a> for the full API.</p>

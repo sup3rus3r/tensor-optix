@@ -72,6 +72,8 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../guides/multi-agent/">Multi-agent training (PettingZoo)</a>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/contextual-bandits/">Contextual bandits</a>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../guides/ml-mode/">Train any PyTorch model (legacy ML mode)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../guides/neuroevo/">Build a neuroevo agent</a>
@@ -176,6 +178,8 @@
                   <li class="toctree-l1"><a class="reference internal" href="../factory/">make_agent (factory)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../algorithms/">Algorithms</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../bandits/">Contextual bandits</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../pipelines/">Pipelines</a>
                   </li>
@@ -315,6 +319,11 @@
     val_pipeline: Optional[BasePipeline] = None,
     score_smoothing: int = 2,
     checkpoint_score_fn=None,
+    checkpoint_grace: int = 10,          # evaluations that cannot become best (cold start included)
+    checkpoint_avg_window: int = 5,      # best = highest mean of this many checkpoint scores
+    checkpoint_select: str = &quot;mean&quot;,     # &quot;lcb&quot;: mean - checkpoint_lcb_z standard errors
+    checkpoint_lcb_z: float = 1.0,
+    holdout_score_fn=None,               # scores the returned policy once on held-out data
     verbose: bool = False,
     verbose_log_file: Optional[str] = None,
     # ── DiagnosticController ──

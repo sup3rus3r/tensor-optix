@@ -72,6 +72,8 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../guides/multi-agent/">Multi-agent training (PettingZoo)</a>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/contextual-bandits/">Contextual bandits</a>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../guides/ml-mode/">Train any PyTorch model (legacy ML mode)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../guides/neuroevo/">Build a neuroevo agent</a>
@@ -176,6 +178,8 @@
                   <li class="toctree-l1"><a class="reference internal" href="../factory/">make_agent (factory)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../algorithms/">Algorithms</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../bandits/">Contextual bandits</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../pipelines/">Pipelines</a>
                   </li>
@@ -311,7 +315,7 @@
 </tr>
 <tr>
 <td><code>families</code></td>
-<td>restrict candidates: <code>linear</code>, <code>naive_bayes</code>, <code>knn</code>, <code>mlp</code> (torch), <code>lightgbm</code>, <code>xgboost</code>, <code>gbdt</code> (native; default only without LightGBM / XGBoost); for environments <code>ppo</code>, <code>dqn</code>, <code>sac</code>, <code>td3</code></td>
+<td>restrict candidates: <code>linear</code>, <code>naive_bayes</code>, <code>knn</code>, <code>mlp</code> (torch), <code>lightgbm</code>, <code>xgboost</code>, <code>gbdt</code> (native; default only without LightGBM / XGBoost); for environments <code>ppo</code>, <code>dqn</code>, <code>sac</code>, <code>td3</code>, and on contextual-bandit environments also <code>linucb</code>, <code>lints</code>, <code>neural_linear</code></td>
 </tr>
 <tr>
 <td><code>budget</code></td>
@@ -551,7 +555,7 @@ Budget.default_for_rows(n_rows)     # ~60 s at 10k rows, growing with log size, 
 </tr>
 </tbody>
 </table>
-<p>Environment findings use the <code>env</code> category: <code>env.spaces</code>, <code>env.sparse_reward</code>, <code>env.reward_scale</code>, <code>env.obs_scale</code>, <code>env.action_rescale</code> (<code>wrap_action_rescale</code>, applied in trials), <code>env.unbounded_actions</code>, <code>env.determinism</code>, <code>env.partial_observability</code>; validated variants: <code>rl.obs_normalize</code> (<code>wrap_obs_normalize</code>), <code>rl.rnd</code> (<code>add_rnd</code>), <code>rl.recurrent</code> (<code>use_recurrent</code>).</p>
+<p>Environment findings use the <code>env</code> category: <code>env.spaces</code>, <code>env.sparse_reward</code>, <code>env.reward_scale</code>, <code>env.obs_scale</code>, <code>env.action_rescale</code> (<code>wrap_action_rescale</code>, applied in trials), <code>env.unbounded_actions</code>, <code>env.determinism</code>, <code>env.partial_observability</code>, <code>env.contextual_bandit</code> (every episode is one decision; bandit families are added); validated variants: <code>rl.obs_normalize</code> (<code>wrap_obs_normalize</code>), <code>rl.rnd</code> (<code>add_rnd</code>), <code>rl.recurrent</code> (<code>use_recurrent</code>).</p>
 <h2 id="expression-findings">Expression findings</h2>
 <table>
 <thead>

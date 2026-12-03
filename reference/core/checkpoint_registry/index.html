@@ -72,6 +72,8 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../../guides/multi-agent/">Multi-agent training (PettingZoo)</a>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../guides/contextual-bandits/">Contextual bandits</a>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../../guides/ml-mode/">Train any PyTorch model (legacy ML mode)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../../guides/neuroevo/">Build a neuroevo agent</a>
@@ -164,6 +166,8 @@
                   <li class="toctree-l1"><a class="reference internal" href="../../factory/">make_agent (factory)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../algorithms/">Algorithms</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../bandits/">Contextual bandits</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../pipelines/">Pipelines</a>
                   </li>
@@ -265,12 +269,18 @@
     def __init__(self, checkpoint_dir: str, max_snapshots: int = 10): ...
 </code></pre>
 <h3 id="methods">Methods</h3>
-<pre><code class="language-python">def save(self, agent, eval_metrics: EvalMetrics, hyperparams: HyperparamSet) -&gt; PolicySnapshot:
+<pre><code class="language-python">def save(self, agent, eval_metrics: EvalMetrics, hyperparams: HyperparamSet,
+         selection_score: Optional[float] = None) -&gt; PolicySnapshot:
     &quot;&quot;&quot;
     Save current agent weights + metadata as a new snapshot.
-    Automatically prunes oldest snapshots beyond max_snapshots.
+    Automatically prunes oldest snapshots beyond max_snapshots, never the
+    best-ranked one. selection_score (default: eval_metrics.primary_score)
+    is the score the snapshot is ranked by.
     Returns the created PolicySnapshot.
     &quot;&quot;&quot;
+
+def load(self, agent, snapshot: PolicySnapshot) -&gt; PolicySnapshot:
+    &quot;&quot;&quot;Restore agent weights from this specific snapshot.&quot;&quot;&quot;
 
 def load_best(self, agent) -&gt; Optional[PolicySnapshot]:
     &quot;&quot;&quot;
@@ -303,6 +313,13 @@ def load_ensemble(self, agent, top_k: int = 3, score_band: float = 0.1) -&gt; Op
 def best(self) -&gt; Optional[PolicySnapshot]: ...
 </code></pre>
 <p><code>load_ensemble</code> is how Stochastic Weight Averaging (SWA) is exposed at the registry level - it requires the agent to implement <code>average_weights()</code> (see <a href="../base_agent/">BaseAgent</a>). An agent that only inherits <code>BaseAgent</code>'s no-op <code>average_weights()</code> is treated as not implementing it, and <code>load_ensemble</code> falls back to <code>load_best()</code> rather than loading nothing.</p>
+<p><strong>Ranking.</strong> Snapshots are ranked by their selection score (stored as
+<code>selection_score</code> in the manifest and metadata; <code>PolicySnapshot.rank_score</code>),
+falling back to <code>primary_score</code> for snapshots saved without one - including
+manifests written by earlier versions. Ties go to the newest snapshot.
+<code>load_best()</code> on a fresh registry object, <code>load_ensemble()</code>,
+<code>PolicyManager.evolve()</code>, <code>ranked_snapshots</code> and <code>training_report()</code> all use
+this ranking. Pruning keeps the best-ranked snapshot plus the newest others.</p>
 <p><code>CheckpointRegistry.save()</code> itself does no comparison - it trusts the caller
 and unconditionally overwrites <code>self._best</code> with whatever it's given. That
 responsibility belongs to the caller by design (<code>LoopController</code>, via

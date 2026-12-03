@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" >
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <link rel="shortcut icon" href="../../img/favicon.ico" />
+    <title>Contextual bandits - tensor-optix</title>
+    <link rel="stylesheet" href="../../css/theme.css" />
+    <link rel="stylesheet" href="../../css/theme_extra.css" />
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
+    
+      <script>
+        // Current page data
+        var mkdocs_page_name = "Contextual bandits";
+        var mkdocs_page_input_path = "reference\\bandits.md";
+        var mkdocs_page_url = null;
+      </script>
+    
+    <!--[if lt IE 9]>
+      <script src="../../js/html5shiv.min.js"></script>
+    <![endif]-->
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+      <script>hljs.highlightAll();</script> 
+</head>
+
+<body class="wy-body-for-nav" role="document">
+
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side stickynav">
+    <div class="wy-side-scroll">
+      <div class="wy-side-nav-search">
+          <a href="../.." class="icon icon-home"> tensor-optix
+        </a><div role="search">
+  <form id ="rtd-search-form" class="wy-form" action="../../search.html" method="get">
+      <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" title="Type search term here" />
+  </form>
+</div>
+      </div>
+
+      <div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../..">Home</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Getting Started</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../../getting-started/installation/">Installation</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../getting-started/quickstart/">Quickstart</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../getting-started/concepts/">Concepts</a>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Guides</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/train-rl-agent/">Train an RL agent</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/ml-core/">Train an ML model</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/hyperparameter-optimization/">Tune hyperparameters online</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/trial-search/">Run trial-level search</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/cli-config/">Configure via YAML / CLI</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/ensembles-evolution/">Ensembles and policy evolution</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/exploration-rnd/">Add exploration bonuses (RND)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/distributed-training/">Distributed training (IMPALA)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/multi-agent/">Multi-agent training (PettingZoo)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/contextual-bandits/">Contextual bandits</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/ml-mode/">Train any PyTorch model (legacy ML mode)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/neuroevo/">Build a neuroevo agent</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/onnx-export/">Export to ONNX</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/custom-agent/">Write a custom agent</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/logging-callbacks/">Logging and dashboards</a>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Discovery</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/discovery/">Guide</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/discovery-statistics/">Statistics</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../discovery/">Reference</a>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../guides/gbdt/">Gradient-boosted trees</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Learning-to-Learn Engine</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../../guides/learning-to-learn/">Guide</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../learning-to-learn/">Reference</a>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">API Reference</span></p>
+              <ul class="current">
+                  <li class="toctree-l1"><a class="reference internal" href="../">Overview</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" >core</a>
+    <ul>
+                <li class="toctree-l2"><a class="reference internal" href="../core/types/">types</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/base_agent/">base_agent</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/base_evaluator/">base_evaluator</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/base_optimizer/">base_optimizer</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/base_pipeline/">base_pipeline</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/loop_controller/">loop_controller</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/convergence/">convergence</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/backoff_scheduler/">backoff_scheduler</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/checkpoint_registry/">checkpoint_registry</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/diagnostic_controller/">diagnostic_controller</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/policy_manager/">policy_manager</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/meta_controller/">meta_controller</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/ensemble_agent/">ensemble_agent</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/regime_detector/">regime_detector</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/normalizers/">normalizers</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/replay_buffer/">replay_buffer</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/her_buffer/">her_buffer</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/trajectory_buffer/">trajectory_buffer</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/noisy_linear/">noisy_linear</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../core/device/">device</a>
+                </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../optimizer/">Top-level API (RLOptimizer / Optimizer)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../factory/">make_agent (factory)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../algorithms/">Algorithms</a>
+                  </li>
+                  <li class="toctree-l1 current"><a class="reference internal current" href="#">Contextual bandits</a>
+    <ul class="current">
+    <li class="toctree-l2"><a class="reference internal" href="#agents">Agents</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#linucbagent-tensor_optixalgorithmslinucb">LinUCBAgent (tensor_optix.algorithms.linucb)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#lineartsagent-tensor_optixalgorithmslinear_ts">LinearTSAgent (tensor_optix.algorithms.linear_ts)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#torchneurallinearagent-tensor_optixalgorithmstorch_neural_linear">TorchNeuralLinearAgent (tensor_optix.algorithms.torch_neural_linear)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#loggedbanditdata-tensor_optixbandits">LoggedBanditData (tensor_optix.bandits)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#estimate-tensor_optixbandits">estimate (tensor_optix.bandits)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#estimate_propensities">estimate_propensities</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#environments-tensor_optixbanditsenvs">Environments (tensor_optix.bandits.envs)</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../pipelines/">Pipelines</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../multi-agent/">Multi-agent (PettingZoo)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../encoders/">Encoders (image / Dict observations)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../optimizers/">Optimizers (hyperparameter tuning)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../callbacks/">Callbacks</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../distributed/">Distributed (IMPALA + V-trace)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../orchestrator/">Trial search (TrialOrchestrator)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../config-cli/">Config / CLI</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../ml-core/">ml_core (BaseMLModel / Trainer / metrics)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../ml/">ML mode (legacy)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../exploration/">Exploration (RND)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" >Neuroevo</a>
+    <ul>
+                <li class="toctree-l2"><a class="reference internal" href="../neuroevo/">Overview</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../neuroevo/neuron-graph/">NeuronGraph</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../neuroevo/neurons/">Neuron types</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../neuroevo/topology-ops/">Topology operations</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../neuroevo/topology-controller/">TopologyController</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../neuroevo/graph-agent/">GraphAgent</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../neuroevo/brain-network/">BrainNetwork</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../neuroevo/hebbian/">HebbianHook</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../neuroevo/neuromodulator/">NeuromodulatorSignal</a>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../neuroevo/topology-aware-adam/">TopologyAwareAdam</a>
+                </li>
+    </ul>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../contributing/">Contributing</a>
+                </li>
+              </ul>
+      </div>
+    </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap">
+      <nav class="wy-nav-top" role="navigation" aria-label="Mobile navigation menu">
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../..">tensor-optix</a>
+        
+      </nav>
+      <div class="wy-nav-content">
+        <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
+  <ul class="wy-breadcrumbs">
+    <li><a href="../.." class="icon icon-home" aria-label="Docs"></a></li>
+          <li class="breadcrumb-item">API Reference</li>
+      <li class="breadcrumb-item active">Contextual bandits</li>
+    <li class="wy-breadcrumbs-aside">
+          <a href="https://github.com/sup3rus3r/tensor-optix/edit/master/docs/reference/bandits.md" class="icon icon-github"> Edit on GitHub</a>
+    </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+            <div class="section" itemprop="articleBody">
+              
+                <h1 id="contextual-bandits">Contextual bandits</h1>
+<p>Guide: <a href="../../guides/contextual-bandits/">Contextual bandits</a>.</p>
+<h2 id="agents">Agents</h2>
+<p>All three implement <code>BaseAgent</code> (<code>is_on_policy</code> is <code>False</code>: their statistics come from every past
+decision, so the loop does not roll them back on a collapse) and add:</p>
+<pre><code class="language-python">act_greedy(context)                                  # exploitation-only action
+fit_logged(data: LoggedBanditData) -&gt; self           # add logged decisions
+predict_rewards(X) -&gt; [n, K]                         # discrete; continuous: predict_rewards(X, A) -&gt; [n]
+action_probs(X, greedy=True, ...) -&gt; [n, K]          # discrete arms
+policy_sample(X, n_samples=1, greedy=True) -&gt; [n, m, k]   # continuous actions (NeuralLinear)
+decisions: int                                       # decisions learned from
+</code></pre>
+<h3 id="linucbagent-tensor_optixalgorithmslinucb">LinUCBAgent (<code>tensor_optix.algorithms.linucb</code>)</h3>
+<pre><code class="language-python">LinUCBAgent(context_dim, n_arms, alpha=1.0, lam=1.0, fit_intercept=True, seed=None)
+</code></pre>
+<p>Per arm, ridge regression of reward on <code>z = [x, 1]</code>: <code>A_k = λI + Σ zzᵀ</code>, <code>θ_k = A_k⁻¹ b_k</code>.
+<code>act</code>: <code>argmax_k θ_k·z + α √(zᵀ A_k⁻¹ z)</code>; <code>act_greedy</code>: <code>argmax_k θ_k·z</code>. Posteriors are recomputed
+exactly (Cholesky) after each window. Hyperparameters <code>alpha</code>, <code>lambda</code>. <code>export_onnx(path)</code> exports
+<code>context -&gt; [K]</code> expected rewards. Numpy only.</p>
+<h3 id="lineartsagent-tensor_optixalgorithmslinear_ts">LinearTSAgent (<code>tensor_optix.algorithms.linear_ts</code>)</h3>
+<pre><code class="language-python">LinearTSAgent(context_dim, n_arms, v=1.0, lam=1.0, a0=1.0, b0=1.0, fit_intercept=True, seed=None)
+</code></pre>
+<p>Per arm, Normal–inverse-gamma posterior: <code>σ² ~ IG(a0 + n/2, b0 + (Σr² − θᵀAθ)/2)</code>,
+<code>θ ~ N(θ̂, v² σ² A⁻¹)</code>. <code>act</code> draws one <code>θ</code> per arm; <code>act_greedy</code> uses the mean.
+<code>action_probs(X, greedy=False, n_samples=1000, seed=0)</code> estimates the Thompson policy's arm
+probabilities from posterior draws. Hyperparameters <code>v</code>, <code>lambda</code>. Numpy only.</p>
+<h3 id="torchneurallinearagent-tensor_optixalgorithmstorch_neural_linear">TorchNeuralLinearAgent (<code>tensor_optix.algorithms.torch_neural_linear</code>)</h3>
+<pre><code class="language-python">TorchNeuralLinearAgent(context_dim, n_arms=None, action_low=None, action_high=None,
+                       hidden_sizes=(64, 64), v=1.0, lam=1.0, a0=1.0, b0=1.0, learning_rate=1e-3,
+                       refit_every=64, train_steps=100, batch_size=64, replay_capacity=50_000,
+                       n_candidates=256, cem_iters=2, device=&quot;cpu&quot;, seed=None)
+</code></pre>
+<p>Give <code>n_arms</code> (discrete) or finite <code>action_low</code> / <code>action_high</code> (continuous). A ReLU MLP is trained on
+the replay of all decisions every <code>refit_every</code> decisions; its last hidden layer <code>φ</code> feeds a
+Normal–inverse-gamma linear posterior (one per arm, or one over <code>φ(x, a)</code> for continuous actions), rebuilt
+exactly after each refit. Continuous actions are chosen by candidate search plus CEM; <code>act_greedy</code> uses a
+fixed candidate seed, so it is deterministic. <code>greedy_actions(X)</code> vectorises it. Full state
+(<code>save_full_state</code>) includes the replay, optimizer and RNGs. <code>export_onnx</code> is available for discrete
+arms. Hyperparameters <code>v</code>, <code>lambda</code>, <code>learning_rate</code>.</p>
+<p><code>make_agent("LINUCB" | "LINTS" | "NEURAL_LINEAR", env, hyperparams=..., hidden_sizes=..., device=...)</code>
+builds them from a flat <code>Box</code> context space; unknown hyperparameter names are rejected. Agents created
+without <code>seed</code> draw one from numpy's global RNG, so <code>np.random.seed</code> makes runs reproducible.</p>
+<h2 id="loggedbanditdata-tensor_optixbandits">LoggedBanditData (<code>tensor_optix.bandits</code>)</h2>
+<pre><code class="language-python">LoggedBanditData(contexts, actions, rewards, propensities=None, n_actions=None,
+                 action_low=None, action_high=None, propensities_estimated=False, discrete=None)
+</code></pre>
+<p>Validated on construction: matching lengths, finite values, integer arms in <code>[0, n_actions)</code>,
+propensities <code>&gt; 0</code> (and <code>&lt;= 1</code> for discrete arms). Integer actions are discrete; <code>n_actions</code> is inferred
+from the largest arm when not given (noted). Methods: <code>split(fraction, seed)</code>, <code>subset(idx)</code>,
+<code>from_episode_data(episode_data, propensities=..., n_actions=...)</code>; properties <code>n</code>, <code>context_dim</code>,
+<code>action_dim</code>.</p>
+<h2 id="estimate-tensor_optixbandits">estimate (<code>tensor_optix.bandits</code>)</h2>
+<pre><code class="language-python">estimate(policy, data, method=&quot;dr&quot;, *, reward_model=None, greedy=True, n_policy_samples=200,
+         clip=None, bandwidth=None, ridge=1.0, n_boot=1000, alpha=0.05, seed=0) -&gt; OPEResult
+</code></pre>
+<ul>
+<li><code>policy</code>: a bandit agent, or a callable <code>X -&gt; [n, K]</code> probabilities / <code>[n]</code> arms (discrete) or
+  <code>X -&gt; [n, k]</code> actions (continuous).</li>
+<li><code>method</code>: <code>ips</code>, <code>snips</code>, <code>dm</code>, <code>dr</code>. Weighted methods require propensities.</li>
+<li><code>reward_model</code> (DM / DR): discrete <code>X -&gt; [n, K]</code> or an object with <code>predict_rewards(X)</code>; continuous
+  <code>(X, A) -&gt; [n]</code> or <code>predict_rewards(X, A)</code>. Default: cross-fitted ridge.</li>
+<li><code>clip</code>: importance-weight cap (reported). <code>bandwidth</code>: continuous kernel bandwidth (scalar or per
+  dimension; default <code>1.06 · sd_j · n^(-1/(k+4))</code>).</li>
+</ul>
+<p><code>OPEResult</code>: <code>value</code>, <code>ci_low</code>, <code>ci_high</code> (bootstrap percentile, <code>n_boot</code> resamples), <code>std_error</code>,
+<code>method</code>, <code>n</code>, <code>ess</code>, <code>max_weight</code>, <code>clipped</code>, <code>bandwidth</code>, <code>propensities_estimated</code>, <code>notes</code>.</p>
+<h2 id="estimate_propensities">estimate_propensities</h2>
+<pre><code class="language-python">estimate_propensities(data, l2=1e-3, seed=0) -&gt; LoggedBanditData
+</code></pre>
+<p>A copy with cross-fitted logging-policy propensities (<code>propensities_estimated=True</code>): L2-regularised
+multinomial logistic regression on <code>[x, 1]</code> for discrete arms (Newton's method), a linear-Gaussian model
+for continuous actions.</p>
+<h2 id="environments-tensor_optixbanditsenvs">Environments (<code>tensor_optix.bandits.envs</code>)</h2>
+<p><code>LinearContextualBandit(n_arms=5, dim=5, noise=0.1, problem_seed=0)</code>,
+<code>NonlinearContextualBandit(n_arms=4, dim=2, noise=0.05, width=0.75, problem_seed=0)</code>,
+<code>ContinuousContextualBandit(action_dim=2, dim=3, noise=0.05, problem_seed=0)</code>. One decision per episode;
+contexts <code>x ~ N(0, I)</code>; <code>problem_seed</code> fixes the problem, <code>reset(seed=...)</code> the draws. Methods
+<code>expected_reward(x, a)</code>, <code>optimal_action(x)</code>, <code>optimal_reward(x)</code>; <code>info</code> has <code>expected_reward</code>,
+<code>optimal_reward</code>, <code>regret</code>.</p>
+              
+            </div>
+          </div><footer>
+    <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
+        <a href="../algorithms/" class="btn btn-neutral float-left" title="Algorithms"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../pipelines/" class="btn btn-neutral float-right" title="Pipelines">Next <span class="icon icon-circle-arrow-right"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <!-- Copyright etc -->
+  </div>
+
+  Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
+</footer>
+          
+        </div>
+      </div>
+
+    </section>
+
+  </div>
+
+  <div class="rst-versions" role="note" aria-label="Versions">
+  <span class="rst-current-version" data-toggle="rst-current-version">
+    
+        <span>
+          <a href="https://github.com/sup3rus3r/tensor-optix" class="fa fa-github" style="color: #fcfcfc"> GitHub</a>
+        </span>
+    
+    
+      <span><a href="../algorithms/" style="color: #fcfcfc">&laquo; Previous</a></span>
+    
+    
+      <span><a href="../pipelines/" style="color: #fcfcfc">Next &raquo;</a></span>
+    
+  </span>
+</div>
+    <script src="../../js/jquery-3.6.0.min.js"></script>
+    <script>var base_url = "../..";</script>
+    <script src="../../js/theme_extra.js"></script>
+    <script src="../../js/theme.js"></script>
+      <script src="../../search/main.js"></script>
+    <script>
+        jQuery(function () {
+            SphinxRtdTheme.Navigation.enable(true);
+        });
+    </script>
+
+</body>
+</html>

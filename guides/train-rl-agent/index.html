@@ -60,6 +60,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#the-full-loop">The full loop</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="#how-the-best-checkpoint-is-chosen">How the best checkpoint is chosen</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#avoiding-unicorn-checkpoints">Avoiding unicorn checkpoints</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#validation-pipelines">Validation pipelines</a>
@@ -85,6 +87,8 @@
                   <li class="toctree-l1"><a class="reference internal" href="../distributed-training/">Distributed training (IMPALA)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../multi-agent/">Multi-agent training (PettingZoo)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../contextual-bandits/">Contextual bandits</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../ml-mode/">Train any PyTorch model (legacy ML mode)</a>
                   </li>
@@ -170,6 +174,8 @@
                   <li class="toctree-l1"><a class="reference internal" href="../../reference/factory/">make_agent (factory)</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../reference/algorithms/">Algorithms</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../reference/bandits/">Contextual bandits</a>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../reference/pipelines/">Pipelines</a>
                   </li>
@@ -301,15 +307,43 @@ opt.run()
 opt.best_snapshot   # -&gt; PolicySnapshot: best weights + EvalMetrics + HyperparamSet
 </code></pre>
 <p>Loop states: <code>ACTIVE → COOLING → DORMANT → watchdog shutdown or policy spawn</code>. Every non-improving eval counts toward <code>COOLING</code>/<code>DORMANT</code> (on-policy and off-policy alike), and the eval interval backs off while the score is flat - set <code>backoff_factor=1.0</code> to evaluate every window. <code>rollback_on_degradation=True</code> restores the best checkpoint when a degradation is confirmed over <code>min_consecutive_degradations</code> evals (on-policy agents only). On shutdown the loop restores best-known weights, not the final checkpoint. See <a href="../../getting-started/concepts/">Concepts</a> for why, and <a href="../../reference/core/loop_controller/">Loop controller reference</a> for the full constructor and degradation-handling details.</p>
+<h2 id="how-the-best-checkpoint-is-chosen">How the best checkpoint is chosen</h2>
+<p>The checkpoint that <code>run()</code> returns, that rollback restores and that spawned
+variants copy is chosen so that one lucky score cannot win:</p>
+<pre><code class="language-python">opt = RLOptimizer(
+    agent=agent,
+    pipeline=pipeline,
+    checkpoint_grace=10,         # default: the first 10 evaluations (cold start included) cannot win
+    checkpoint_avg_window=5,     # default: compete on the mean of the last 5 checkpoint scores
+)
+</code></pre>
+<p>The current weights are saved when the mean sets a new best and the current
+score is not below the previous best. A run that ends before any checkpoint
+qualifies keeps its current weights. <code>checkpoint_grace=0,
+checkpoint_avg_window=1</code> restores the previous behaviour (every single score
+competes, the cold start is saved first).</p>
+<p>The best score is the maximum of many noisy measurements and therefore
+optimistic (the winner's curse). Give the optimizer a holdout and report that
+number instead:</p>
+<pre><code class="language-python">opt = RLOptimizer(
+    agent=agent, pipeline=pipeline,
+    checkpoint_score_fn=lambda a: evaluate(a, seeds=range(1000, 1010)),   # selects
+    holdout_score_fn=lambda a: evaluate(a, seeds=range(5000, 5050)),      # reports, once
+)
+opt.run()
+print(opt.holdout_score)          # how good the returned policy is
+print(opt.selection_report)       # best selection score, expected luck in it, holdout gap
+</code></pre>
+<p><code>selection_report["expected_inflation"]</code> estimates how much of the best
+selection score is luck. <code>checkpoint_select="lcb"</code> (opt-in) ranks checkpoints
+by a lower confidence bound instead of the mean, so a candidate needs a high
+and consistent window to win. See
+<a href="../../reference/core/loop_controller/#how-the-best-checkpoint-is-chosen">How the best checkpoint is chosen</a>.</p>
 <h2 id="avoiding-unicorn-checkpoints">Avoiding unicorn checkpoints</h2>
-<p>By default, "best" means the single episode with the highest raw
-<code>primary_score</code>. That's fine most of the time, but it has a failure mode
-worth knowing about: a lucky episode during early, high-entropy exploration
-- reward concentrated on one favorable step rather than earned consistently
-- can score higher than anything that follows, even once the policy is
-genuinely, durably better. That lucky episode ("unicorn") then becomes a
-permanent, unbeatable "best," because nothing revisits whether it was ever a
-reliable measurement in the first place.</p>
+<p>A lucky episode during early, high-entropy exploration - reward concentrated
+on one favorable step rather than earned consistently - is a narrow success
+that a mean of scores can still rank above a broader, genuinely better
+policy.</p>
 <p>Two opt-in <code>RLOptimizer</code> parameters address this:</p>
 <pre><code class="language-python">opt = RLOptimizer(
     agent=agent,
@@ -347,9 +381,9 @@ improvement is narrow or broad (that's what <code>criteria_mode</code> is for) -
 just requires enough evidence that an improvement isn't purely this run's
 own noise, either because the measured noise is already small or because
 <code>checkpoint_confirm_window</code> consecutive evals corroborate it.</p>
-<p>Both are opt-in and default to the pre-existing behavior
-(<code>criteria_mode="none"</code>) so upgrading tensor-optix never silently changes
-what gets checkpointed in an existing project. See
+<p>Both are opt-in (<code>criteria_mode="none"</code> by default). Confirmation adds its
+corroboration streak on top of the averaging lag; one of the two is usually
+enough, so with <code>checkpoint_confirmation</code> consider <code>checkpoint_avg_window=1</code>. See
 <a href="../../reference/core/base_evaluator/#measuring-good-as-more-than-one-number">BaseEvaluator</a>
 and <a href="../../reference/core/loop_controller/#avoiding-unicorn-checkpoints">LoopController</a>
 for the full mechanism and config surface.</p>
