@@ -95,7 +95,7 @@ For a dataset it:
 
 When neither LightGBM nor XGBoost is installed, boosted trees use tensor-optix's native implementation (`tensor_optix.gbdt`).
 
-For a Gymnasium environment, the same entry point probes the environment with a random policy (spaces, reward sparsity and scale, observation scale, determinism, partial observability). It then trains every applicable algorithm (PPO / DQN for discrete actions, SAC / TD3 / PPO for continuous ones) for the same steps on the same seeds, and recommends one:
+For a Gymnasium environment, the same entry point probes the environment with a random policy (spaces, reward sparsity and scale, observation scale, determinism, partial observability). It then trains every applicable algorithm (PPO / DQN for discrete actions, SAC / TD3 / PPO for continuous ones, plus the bandit families on a contextual bandit) for the same steps on the same seeds, and recommends one:
 
 ```python
 import gymnasium as gym
@@ -103,6 +103,21 @@ from tensor_optix.discovery import discover, Budget
 
 report = discover(gym.make("CartPole-v1"))
 report = discover("Pendulum-v1", kind="rl", budget=Budget(env_steps=300_000))
+```
+
+When every episode is a single decision, the environment is a **contextual bandit** (recommendations, ad selection, pricing). Discovery detects this and adds the bandit families to the comparison:
+
+| Actions | Families compared |
+|---|---|
+| Discrete arms | LinUCB, linear Thompson sampling, NeuralLinear, plus PPO and DQN as baselines |
+| Continuous | NeuralLinear, plus SAC, TD3 and PPO as baselines |
+
+Each trial is evaluated on at least 1000 decisions, and simpler methods win ties (linear bandits first). Variants that need multi-step episodes (RND, recurrent policies, expression discovery) are skipped.
+
+```python
+from tensor_optix.bandits.envs import LinearContextualBandit
+
+report = discover(LinearContextualBandit, kind="rl")      # or your own one-step env
 ```
 
 With `expressions=True`, it also screens expressions over each episode's observation history (for example, a velocity recovered from consecutive positions). It then confirms the finalists by training the recommended algorithm with and without each expression on fresh seeds. Accepted expressions are appended to the observation by an environment wrapper.
